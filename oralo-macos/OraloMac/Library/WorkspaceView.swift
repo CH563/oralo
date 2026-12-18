@@ -1,31 +1,36 @@
 import SwiftUI
 import OraloCore
+import OraloServices
 
 struct WorkspaceView: View {
     let model: MacAppModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: ReadingSelection?
 
 
     var body: some View {
-        Group {
+        ZStack {
             switch model.route {
             case .welcome: MacWelcomeView(model: model)
-            case .library: ScriptLibraryView(model: model)
+            case .library: ScriptLibraryView(model: model).transition(.opacity)
             case .editor:
-                NavigationSplitView {
-                    EditorSidebar(model: model)
-                        .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
-                } detail: {
-                    if let editor = model.library.editor {
+                if let editor = model.library.editor {
+                    NavigationSplitView {
+                        EditorSidebar(model: model)
+                            .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
+                    } detail: {
                         EditorPane(editor: editor, model: model, selection: $selection)
                             .id(editor.document.id)
                     }
+                    .navigationSplitViewStyle(.balanced)
+                    .transition(.opacity)
+                    .zIndex(1)
                 }
-                .navigationSplitViewStyle(.balanced)
 
             }
         }
+        .animation(OraloMotion.transition(reduceMotion: reduceMotion), value: model.route)
         .navigationTitle(model.route == .editor ? MacCopy.text("备稿", "Prepare") : model.route == .library ? MacCopy.text("稿库", "Scripts") : "Oralo")
         .toolbar {
             if model.route == .editor {
@@ -54,10 +59,12 @@ struct WorkspaceView: View {
             if model.route == .editor {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { Task { await model.start() } } label: { Label(MacCopy.text("开讲", "Start speaking"), systemImage: "play") }
+                        .labelStyle(.iconOnly)
                         .help(MacCopy.text("开始演讲（⌘↩）", "Start speaking (⌘↩)"))
                         .accessibilityIdentifier("start-speaking")
                         .disabled(model.library.editor?.document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
                     Button { Task { await model.start(floating: true) } } label: { Label(MacCopy.text("悬浮开讲", "Float near camera"), systemImage: "pip.enter") }
+                        .labelStyle(.iconOnly)
                         .help(MacCopy.text("悬浮开讲", "Float near camera")).accessibilityIdentifier("start-floating")
                         .disabled(model.library.editor?.document.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
                     Menu {
@@ -70,7 +77,8 @@ struct WorkspaceView: View {
                         .help(MacCopy.text("排练、注音与分句", "Rehearsal, readings and sentence layout"))
                     Button(role: .destructive) { model.confirmingDeletion = true } label: { Label(MacCopy.text("删除讲稿", "Delete script"), systemImage: "trash") }
                         .help(MacCopy.text("删除当前讲稿", "Delete current script"))
-                        .disabled(model.windows.session != nil)
+                        .accessibilityIdentifier("delete-script")
+                        .disabled(!model.canManageData)
                 }
             }
             ToolbarItem(placement: .primaryAction) { UsageGuideButton() }
@@ -95,12 +103,11 @@ struct WorkspaceView: View {
                 Task {
                     let deletingID = model.library.editor?.document.id
                     if let deletingID { await model.removeData(.script(deletingID)) }
-                    if !model.library.documents.contains(where: { $0.id == deletingID }) { model.route = .library }
                 }
             }
             Button(MacCopy.text("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text(MacCopy.text("本机稿件、注音、排练与演讲记录、历史快照和恢复副本会一并删除。", "The script, readings, session history, snapshots and recovery copies will be removed."))
+            Text(model.library.cloud.isEnabled ? MacCopy.text("讲稿及注音会从 iCloud 和所有同步设备删除。关联演讲记录会在各设备同步时清理。", "The script and readings will be deleted from iCloud and all syncing devices. Associated session records are removed as each device syncs.") : MacCopy.text("本机稿件、注音、排练与演讲记录、历史快照和恢复副本会一并删除。", "The script, readings, session history, snapshots and recovery copies will be removed."))
         }
         .safeAreaInset(edge: .bottom) {
             if let message = model.error ?? model.library.editor?.error ?? model.library.error ?? model.library.recoveryNotice {
@@ -119,7 +126,7 @@ private struct EditorSidebar: View {
     let model: MacAppModel
     @State private var search = ""
     private var documents: [ScriptDocument] {
-        model.library.documents.filter { search.isEmpty || $0.displayTitle.localizedStandardContains(search) || $0.text.localizedStandardContains(search) }
+        model.library.documents.filter { search.isEmpty || $0.libraryTitle.localizedStandardContains(search) || $0.text.localizedStandardContains(search) }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -130,8 +137,8 @@ private struct EditorSidebar: View {
                     ForEach(documents) { document in
                         Button { Task { await model.open(document) } } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(document.displayTitle).font(.headline).lineLimit(2)
-                                Text(MacCopy.metrics(document.text, preferences: model.preferences)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                Text(document.libraryTitle).font(.headline).lineLimit(2)
+                                Text(MacCopy.metrics(document.text, localeID: document.localeID, preferences: model.preferences)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
                                 .background(model.library.editor?.document.id == document.id ? MacStyle.accent.opacity(0.14) : .clear, in: .rect(cornerRadius: 16))
                                 .contentShape(.rect(cornerRadius: 16))

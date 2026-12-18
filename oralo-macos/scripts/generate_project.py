@@ -72,6 +72,10 @@ for name, folder, product_type, extension in [
     if name!='OraloMacUITests':
         dep=add(name+'core','XCSwiftPackageProductDependency',package=package,productName='OraloCore')
         packages.append(dep); framework_files.append(add(name+'core-build','PBXBuildFile',productRef=dep))
+    if name=='OraloMac':
+        services=add(name+'services','XCSwiftPackageProductDependency',package=package,productName='OraloServices')
+        packages.append(services)
+        framework_files.append(add(name+'services-build','PBXBuildFile',productRef=services))
     if name!='OraloMac':
         proxy=add(name+'proxy','PBXContainerItemProxy',containerPortal=ident('project'),proxyType='1',remoteGlobalIDString=app_target,remoteInfo='OraloMac')
         dependencies.append(add(name+'depends','PBXTargetDependency',target=app_target,targetProxy=proxy))
@@ -82,8 +86,11 @@ for name, folder, product_type, extension in [
         LD_RUNPATH_SEARCH_PATHS='$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks')
     if name=='OraloMac':
         settings |= dict(PRODUCT_NAME='Oralo',PRODUCT_MODULE_NAME='OraloMac',INFOPLIST_FILE='Configurations/Info.plist',
-            CODE_SIGN_ENTITLEMENTS='Configurations/OraloMac.entitlements',ENABLE_APP_SANDBOX='YES',ENABLE_HARDENED_RUNTIME='YES',
-            MARKETING_VERSION='0.1.0',CURRENT_PROJECT_VERSION='12',INFOPLIST_KEY_CFBundleIconFile='Oralo.icns')
+            ORALO_BUNDLE_ID='com.ch563.oralo.mac.dev',PRODUCT_BUNDLE_IDENTIFIER='$(ORALO_BUNDLE_ID)',
+            ORALO_SIGNING_ENTITLEMENTS='Configurations/OraloMac.entitlements',CODE_SIGN_ENTITLEMENTS='$(ORALO_SIGNING_ENTITLEMENTS)',
+            ORALO_PROFILE_NAME='$(ORALO_DEVELOPMENT_PROFILE)',PROVISIONING_PROFILE_SPECIFIER='$(ORALO_PROFILE_NAME)',
+            ENABLE_APP_SANDBOX='YES',ENABLE_HARDENED_RUNTIME='YES',
+            MARKETING_VERSION='1.1.0',CURRENT_PROJECT_VERSION='34',INFOPLIST_KEY_CFBundleIconFile='Oralo.icns')
     elif name=='OraloMacTests':
         settings |= dict(TEST_HOST='$(BUILT_PRODUCTS_DIR)/Oralo.app/Contents/MacOS/Oralo',BUNDLE_LOADER='$(TEST_HOST)')
     else: settings |= dict(TEST_TARGET_NAME='OraloMac')
@@ -94,7 +101,7 @@ product_group=add('products','PBXGroup',children=products,name='Products',source
 main_group=add('main','PBXGroup',children=groups+[product_group],sourceTree='<group>')
 project=add('project','PBXProject',attributes=dict(LastUpgradeCheck='2710',BuildIndependentTargetsInParallel='1'),
     buildConfigurationList=configs('project',{}),compatibilityVersion='Xcode 14.0',developmentRegion='en',hasScannedForEncodings='0',
-    knownRegions=['en','zh-Hans','zh-Hant','Base'],mainGroup=main_group,productRefGroup=product_group,projectDirPath='',projectRoot='',targets=targets,packageReferences=[package])
+    knownRegions=['en','zh-Hans','zh-Hant','ja','ko','Base'],mainGroup=main_group,productRefGroup=product_group,projectDirPath='',projectRoot='',targets=targets,packageReferences=[package])
 project_dir=root/'OraloMac.xcodeproj'
 project_dir.mkdir(exist_ok=True)
 (project_dir/'project.pbxproj').write_text('// !$*UTF8*$!\n'+quote(dict(archiveVersion='1',classes={},objectVersion='56',objects=objects,rootObject=project))+'\n')

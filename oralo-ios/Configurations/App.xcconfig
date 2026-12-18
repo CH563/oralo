@@ -4,8 +4,10 @@ PRODUCT_BUNDLE_IDENTIFIER = com.ch563.oralo
 // Select your development team in Xcode for device builds.
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
-MARKETING_VERSION = 1.0
-CURRENT_PROJECT_VERSION = 14
+// Optional local device signing; avoid applying a profile to Swift package resources.
+PROVISIONING_PROFILE_SPECIFIER = $(ORALO_DEVELOPMENT_PROFILE)
+MARKETING_VERSION = 1.1.0
+CURRENT_PROJECT_VERSION = 34
 
 IPHONEOS_DEPLOYMENT_TARGET = 18.0
 TARGETED_DEVICE_FAMILY = 1,2
@@ -34,3 +36,9 @@ INFOPLIST_KEY_NSMicrophoneUsageDescription = Oralo listens while you speak to fo
 INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = Oralo uses on-device speech recognition to find your place in the script. You can use manual cue selection without it.
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
+
+// Shared private CloudKit library. Exported App Store profiles select Production.
+CODE_SIGN_ENTITLEMENTS = Configurations/Oralo.entitlements
+ORALO_CLOUD_CONTAINER = iCloud.com.ch563.oralo
+ORALO_ICLOUD_ENVIRONMENT = Development
+ORALO_APS_ENVIRONMENT = development

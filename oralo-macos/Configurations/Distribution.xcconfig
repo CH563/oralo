@@ -1,8 +1,15 @@
 // Opt-in only. The local project keeps com.ch563.oralo.mac.dev and ad-hoc signing.
 // Supply ORALO_TEAM_ID and ORALO_BUNDLE_ID through archive_distribution.sh.
 DEVELOPMENT_TEAM = $(ORALO_TEAM_ID)
-PRODUCT_BUNDLE_IDENTIFIER = $(ORALO_BUNDLE_ID)
+// The app target resolves its own bundle ID, entitlements and profile.
+// A global override would apply app signing settings to Swift package resources.
 CODE_SIGN_STYLE = Automatic
 ENABLE_APP_SANDBOX = YES
 ENABLE_HARDENED_RUNTIME = YES
 MACOSX_DEPLOYMENT_TARGET = 15.0
+
+// Only signed builds using the Oralo App ID can access the shared container.
+ORALO_SIGNING_ENTITLEMENTS = Configurations/OraloCloud.entitlements
+ORALO_CLOUD_CONTAINER = iCloud.com.ch563.oralo
+ORALO_ICLOUD_ENVIRONMENT = Development
+ORALO_APS_ENVIRONMENT = development

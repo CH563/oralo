@@ -10,7 +10,6 @@ final class ModernSpeechSource: SpeechSource {
     init(sessionPolicy: MicrophoneCapture.SessionPolicy = .exclusive) {
         microphone = MicrophoneCapture(sessionPolicy: sessionPolicy)
     }
-    private var download: AssetInstallationRequest?
     private var input: AsyncThrowingStream<AnalyzerInput, Error>.Continuation?
     private var capturedSeconds: TimeInterval = 0
 
@@ -18,31 +17,11 @@ final class ModernSpeechSource: SpeechSource {
              event: @escaping @MainActor @Sendable (SpeechEvent) -> Void) async throws {
         defer { stop() }
         event(.preparing("Checking on-device speech support…"))
-        guard SpeechTranscriber.isAvailable,
-              let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
-            throw SpeechFailure.unavailable("This device or language does not support the new speech model. Try Compatibility mode, or use manual cue selection.")
-        }
+        let configuration = try await Self.transcriber(locale: locale)
+        let transcriber = configuration.module
         try Task.checkCancellation()
-        // Keep progressive/time-indexed output and ask for responsive partials. Apple documents
-        // a speed/accuracy tradeoff for fastResults; alignment still rejects ambiguous jumps.
-        var preset = SpeechTranscriber.Preset.timeIndexedProgressiveTranscription
-        preset.reportingOptions.insert(.fastResults)
-        let transcriber = SpeechTranscriber(locale: supported, preset: preset)
-        let status = await AssetInventory.status(forModules: [transcriber])
-        try Task.checkCancellation()
-        if status != .installed {
-            guard status != .unsupported else {
-                throw SpeechFailure.unavailable("The speech model is unavailable for this language on this device.")
-            }
-            guard downloadModels else { throw SpeechFailure.modelRequired }
-            event(.preparing("Downloading speech model… You can cancel and use manual mode."))
-            if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                try Task.checkCancellation()
-                download = request
-                try await request.downloadAndInstall()
-                download = nil
-            }
-        }
+        event(.preparing("Preparing speech model automatically…"))
+        try await Self.prepareModel(transcriber, locale: configuration.locale, download: downloadModels)
         try Task.checkCancellation()
         event(.preparing("Preparing microphone…"))
         try await MicrophoneCapture.authorize()
@@ -80,6 +59,41 @@ final class ModernSpeechSource: SpeechSource {
                 continuation.finish()
                 await analyzer.cancelAndFinishNow()
                 throw error
+            }
+        }
+    }
+
+    static func transcriber(locale: Locale) async throws -> (module: SpeechTranscriber, locale: Locale) {
+        guard SpeechTranscriber.isAvailable,
+              let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
+            throw SpeechFailure.unavailable("This device or language does not support the new speech model. Try Compatibility mode, or use manual cue selection.")
+        }
+        try Task.checkCancellation()
+        // Preparation and recognition must request exactly the same assets.
+        // Preserve build 14's progressive, time-indexed, fast partial results.
+        var preset = SpeechTranscriber.Preset.timeIndexedProgressiveTranscription
+        preset.reportingOptions.insert(.fastResults)
+        return (SpeechTranscriber(locale: supported, preset: preset), supported)
+    }
+
+    static func prepareModel(_ transcriber: SpeechTranscriber, locale: Locale, download: Bool = true) async throws {
+        try await SpeechModelPreparation.shared.prepare(key: locale.identifier) { reportProgress in
+            let status = await AssetInventory.status(forModules: [transcriber])
+            guard status != .unsupported else {
+                throw SpeechFailure.unavailable("The speech model is unavailable for this language on this device.")
+            }
+            // Retain models already installed by this or another app as well.
+            // The system owns storage and persists reservations across launches.
+            _ = try await AssetInventory.reserve(locale: locale)
+            if status != .installed {
+                guard download else { throw SpeechFailure.modelRequired }
+                if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                    reportProgress(request.progress)
+                    try await request.downloadAndInstall()
+                }
+            }
+            guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
+                throw SpeechFailure.unavailable("The speech model is not ready yet. Check your connection and available storage, then try again.")
             }
         }
     }
@@ -128,8 +142,6 @@ final class ModernSpeechSource: SpeechSource {
     }
 
     func stop() {
-        download?.progress.cancel()
-        download = nil
         microphone.stop()
         input?.finish()
         input = nil

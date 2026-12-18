@@ -34,6 +34,12 @@ def main():
         info = plistlib.load(handle)
     if info["CFBundleIdentifier"] != "com.ch563.oralo.mac.dev":
         parser.error("This helper is only for the local test identifier")
+    if info.get("OraloCloudContainerIdentifier") or info.get("OraloCloudEnvironment"):
+        parser.error("The local preview must have iCloud disabled")
+    if (app / "Contents/embedded.provisionprofile").exists():
+        parser.error("The local preview must not contain a provisioning profile")
+    # Preserve the preview sandbox while keeping the App Store install intact.
+    install_name = "Oralo Preview.app"
     version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
     if not all(re.fullmatch(r"[0-9.]+", item) for item in [version, build]):
         parser.error("Version and build must be numeric")
@@ -65,7 +71,7 @@ def main():
         str(app / "Contents/Resources/Oralo.icns"), f"{version} ({build})")
     settings = {
         "format": "UDZO", "compression_level": 9, "filesystem": "HFS+",
-        "files": [str(app)], "symlinks": {"Applications": "/Applications"},
+        "files": [(str(app), install_name)], "symlinks": {"Applications": "/Applications"},
         "icon": str(app / "Contents/Resources/Oralo.icns"),
         "background": str(artwork / "background.png"),
         "window_rect": ((160, 100), (620, 440)),
@@ -76,10 +82,10 @@ def main():
         "show_icon_preview": False, "icon_size": 96, "text_size": 13,
         "label_pos": "bottom", "scroll_position": (0, 0),
         "hide_extensions": [],
-        "icon_locations": {"Oralo.app": (164, 198), "Applications": (456, 198)},
+        "icon_locations": {install_name: (164, 198), "Applications": (456, 198)},
         "grid_spacing": 80,
     }
-    dmgbuild.build_dmg(str(dmg), "Oralo Test", settings=settings)
+    dmgbuild.build_dmg(str(dmg), "Oralo Preview", settings=settings)
     run("/usr/bin/hdiutil", "verify", str(dmg))
     # Finder flags on a signed app can invalidate strict verification. Validate
     # the copy inside the finished DMG, not only the input build.
@@ -87,14 +93,14 @@ def main():
         run("/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen",
             "-mountpoint", folder, str(dmg))
         try:
-            packaged = Path(folder) / "Oralo.app"
+            packaged = Path(folder) / install_name
             run("/usr/bin/codesign", "--verify", "--deep", "--strict", str(packaged))
             original_binary = app / "Contents/MacOS" / info["CFBundleExecutable"]
             packaged_binary = packaged / "Contents/MacOS" / info["CFBundleExecutable"]
             if hashlib.sha256(original_binary.read_bytes()).digest() != hashlib.sha256(packaged_binary.read_bytes()).digest():
                 raise RuntimeError("Packaged executable differs from the input build")
             visible = {entry.name for entry in Path(folder).iterdir() if not entry.name.startswith(".")}
-            if visible != {"Oralo.app", "Applications"}:
+            if visible != {install_name, "Applications"}:
                 raise RuntimeError("Unexpected visible installer content")
             if (Path(folder) / "Applications").readlink() != Path("/Applications"):
                 raise RuntimeError("Installer destination link is invalid")

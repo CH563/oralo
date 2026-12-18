@@ -1,24 +1,55 @@
 import SwiftUI
 import AppKit
 import OraloCore
+import OraloServices
 
 struct ScriptLibraryView: View {
     @Bindable var model: MacAppModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selecting = false
+    @State private var selectedIDs: Set<UUID> = []
+    @State private var pendingDeletion: Set<UUID> = []
+    @State private var confirmingDeletion = false
     private var documents: [ScriptDocument] {
         let query = model.search.trimmingCharacters(in: .whitespacesAndNewlines)
         return model.library.documents.filter {
-            query.isEmpty || $0.displayTitle.localizedStandardContains(query) || $0.text.localizedStandardContains(query)
+            query.isEmpty || $0.libraryTitle.localizedStandardContains(query) || $0.text.localizedStandardContains(query)
         }
     }
+    private var visibleIDs: Set<UUID> { Set(documents.map(\.id)) }
+    private var allSelected: Bool { !visibleIDs.isEmpty && selectedIDs == visibleIDs }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .firstTextBaseline) {
                 Text(MacCopy.text("全部讲稿", "All scripts")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text(MacCopy.text("\(documents.count) 篇讲稿", "\(documents.count) \(documents.count == 1 ? "script" : "scripts")"))
-                    .font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("script-count")
+                if selecting {
+                    Text(MacCopy.text("已选 \(selectedIDs.count) 篇", "\(selectedIDs.count) selected"))
+                        .font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("selected-script-count")
+                    Button(allSelected ? MacCopy.text("取消全选", "Deselect all") : MacCopy.text("全选", "Select all")) {
+                        selectedIDs = allSelected ? [] : visibleIDs
+                    }
+                    .accessibilityIdentifier("select-all-scripts")
+                    .disabled(documents.isEmpty)
+                    Button(role: .destructive, action: confirmDeletion) {
+                        Label(MacCopy.text("删除", "Delete"), systemImage: "trash")
+                    }
+                    .accessibilityIdentifier("delete-selected-scripts")
+                    .disabled(selectedIDs.isEmpty || !model.canManageData)
+                    Button(MacCopy.text("完成", "Done"), action: endSelection)
+                        .accessibilityIdentifier("finish-selecting-scripts")
+                } else {
+                    Text(MacCopy.text("\(documents.count) 篇讲稿", "\(documents.count) scripts"))
+                        .font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("script-count")
+                    Button { selecting = true } label: {
+                        Label(MacCopy.text("选择", "Select"), systemImage: "checkmark.circle")
+                    }
+                    .accessibilityIdentifier("select-scripts")
+                    .disabled(documents.isEmpty || !model.canManageData)
+                }
             }
+            .animation(OraloMotion.transition(reduceMotion: reduceMotion), value: selecting)
             if documents.isEmpty {
                 LibraryEmptyView(model: model, searching: !model.search.isEmpty)
             } else {
@@ -26,20 +57,61 @@ struct ScriptLibraryView: View {
                     if model.preferences.libraryLayout == .grid {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 400), spacing: 20, alignment: .top)], spacing: 20) {
                             ForEach(documents) { document in
-                                LibraryDocument(document: document, preferences: model.preferences, grid: true) { Task { await model.open(document) } }
+                                documentView(document, grid: true)
                             }
                         }.padding(2).accessibilityIdentifier("library-grid")
                     } else {
                         LazyVStack(spacing: 0) {
                             ForEach(documents) { document in
-                                LibraryDocument(document: document, preferences: model.preferences, grid: false) { Task { await model.open(document) } }
+                                documentView(document, grid: false)
                             }
                         }.padding(2).accessibilityIdentifier("library-list")
                     }
-                }.accessibilityIdentifier("script-collection")
+                }
+                .animation(OraloMotion.transition(reduceMotion: reduceMotion), value: model.preferences.libraryLayout)
+                .accessibilityIdentifier("script-collection")
             }
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MacStyle.canvas(scheme))
+            .animation(OraloMotion.reflow(reduceMotion: reduceMotion), value: documents.map(\.id))
+            .onChange(of: visibleIDs) { _, ids in selectedIDs.formIntersection(ids) }
+            .alert(MacCopy.text("删除 \(pendingDeletion.count) 篇讲稿？", "Delete \(pendingDeletion.count) scripts?"), isPresented: $confirmingDeletion) {
+                Button(MacCopy.text("删除", "Delete"), role: .destructive, action: deleteSelected)
+                Button(MacCopy.text("取消", "Cancel"), role: .cancel) {}
+            } message: {
+                Text(model.library.cloud.isEnabled
+                    ? MacCopy.text("所选讲稿及注音会从 iCloud 和所有同步设备删除。关联演讲记录会在各设备同步时清理。", "The selected scripts and readings will be deleted from iCloud and all syncing devices. Associated session records are removed as each device syncs.")
+                    : MacCopy.text("所选讲稿及其注音、演讲记录和恢复副本会一并删除。", "The selected scripts, readings, session history and recovery copies will be removed."))
+            }
+    }
+
+    private func documentView(_ document: ScriptDocument, grid: Bool) -> some View {
+        LibraryDocument(document: document, preferences: model.preferences, grid: grid,
+            selecting: selecting, selected: selectedIDs.contains(document.id)) {
+            if selecting {
+                if !selectedIDs.insert(document.id).inserted { selectedIDs.remove(document.id) }
+            } else {
+                Task { await model.open(document) }
+            }
+        }
+    }
+
+    private func endSelection() {
+        selecting = false
+        selectedIDs = []
+    }
+
+    private func confirmDeletion() {
+        pendingDeletion = selectedIDs.intersection(visibleIDs)
+        confirmingDeletion = !pendingDeletion.isEmpty
+    }
+
+    private func deleteSelected() {
+        let ids = pendingDeletion
+        guard !ids.isEmpty else { return }
+        Task {
+            if await model.removeData(.scripts(ids)) { endSelection() }
+        }
     }
 }
 
@@ -115,8 +187,11 @@ private struct LibraryDocument: View {
     let document: ScriptDocument
     let preferences: MacPreferences
     let grid: Bool
+    let selecting: Bool
+    let selected: Bool
     let open: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
     private var excerpt: String {
         document.text.prefix(300).split(whereSeparator: { $0.isNewline }).joined(separator: " ")
@@ -127,43 +202,55 @@ private struct LibraryDocument: View {
                 if grid {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack {
-                            Image(systemName: "doc.text").font(.title3).foregroundStyle(.secondary)
+                            documentIcon.font(.title3)
                             Spacer()
                             Text(document.updatedAt, style: .date).font(.caption).foregroundStyle(.secondary)
                         }
-                        Text(document.displayTitle).font(.system(size: 21, weight: .semibold)).lineLimit(2)
-                            .help(document.displayTitle)
+                        Text(document.libraryTitle).font(.system(size: 21, weight: .semibold)).lineLimit(2)
+                            .help(document.libraryTitle)
                         Text(excerpt.isEmpty ? MacCopy.text("写下你的第一句话…", "Write your first line…") : excerpt)
                             .font(.callout).foregroundStyle(.secondary).lineSpacing(5).lineLimit(2, reservesSpace: true)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         Divider().overlay(Color.primary.opacity(0.02))
-                        Text(MacCopy.metrics(document.text, preferences: preferences)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(MacCopy.metrics(document.text, localeID: document.localeID, preferences: preferences)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }.padding(22).frame(minHeight: 220)
                 } else {
                     HStack(spacing: 18) {
-                        Image(systemName: "doc.text").font(.title2).foregroundStyle(.secondary).frame(width: 34)
+                        documentIcon.font(.title2).frame(width: 34)
                         VStack(alignment: .leading, spacing: 7) {
-                            Text(document.displayTitle).font(.headline).lineLimit(1).help(document.displayTitle)
+                            Text(document.libraryTitle).font(.headline).lineLimit(1).help(document.libraryTitle)
                             Text(excerpt.isEmpty ? MacCopy.text("尚无正文", "No text yet") : excerpt).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         VStack(alignment: .trailing, spacing: 7) {
-                            Text(MacCopy.metrics(document.text, preferences: preferences)).lineLimit(1)
+                            Text(MacCopy.metrics(document.text, localeID: document.localeID, preferences: preferences)).lineLimit(1)
                             Text(document.updatedAt, style: .date)
                         }.font(.caption).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).opacity(selecting ? 0 : 1)
                     }.padding(16)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(scheme == .dark ? Color.white.opacity(hovering ? 0.08 : 0.045) : Color.white.opacity(hovering ? 1 : 0.8), in: .rect(cornerRadius: grid ? 16 : 8))
-            .overlay { RoundedRectangle(cornerRadius: grid ? 16 : 8).strokeBorder(hovering ? Color.primary.opacity(0.2) : Color.primary.opacity(0.07), lineWidth: grid ? 1 : 0) }
+            .overlay { RoundedRectangle(cornerRadius: grid ? 16 : 8).fill(selected ? MacStyle.accent.opacity(0.07) : .clear) }
             .overlay(alignment: .bottom) { if !grid { Divider().padding(.horizontal, 16) } }
+            .overlay { RoundedRectangle(cornerRadius: grid ? 16 : 8).strokeBorder(selected ? MacStyle.accent : hovering ? Color.primary.opacity(0.2) : Color.primary.opacity(0.07), lineWidth: selected ? 2 : grid ? 1 : 0) }
             .contentShape(.rect(cornerRadius: grid ? 16 : 8))
-        }.buttonStyle(.plain).onHover { hovering = $0 }
+        }.buttonStyle(ScriptCardButtonStyle()).onHover { hovering = $0 }
+            .animation(OraloMotion.feedback(reduceMotion: reduceMotion), value: selected)
+            .animation(OraloMotion.feedback(reduceMotion: reduceMotion), value: hovering)
             .accessibilityIdentifier("library-script-\(document.id)")
-            .accessibilityLabel(document.displayTitle)
-            .accessibilityValue(MacCopy.metrics(document.text, preferences: preferences))
-            .accessibilityHint(MacCopy.text("打开讲稿进行编辑或开讲", "Open this script to edit or present"))
+            .accessibilityLabel(document.libraryTitle)
+            .accessibilityValue(MacCopy.metrics(document.text, localeID: document.localeID, preferences: preferences))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityHint(selecting
+                ? (selected ? MacCopy.text("取消选择讲稿", "Deselect script") : MacCopy.text("选择讲稿", "Select script"))
+                : MacCopy.text("打开讲稿进行编辑或开讲", "Open this script to edit or present"))
+    }
+
+    private var documentIcon: some View {
+        Image(systemName: selecting ? (selected ? "checkmark.circle.fill" : "circle") : "doc.text")
+            .foregroundStyle(selected ? MacStyle.accent : .secondary)
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
     }
 }

@@ -1,5 +1,6 @@
 import OraloCore
 import SwiftUI
+import OraloServices
 
 struct ScriptEditorHost: View {
     @State private var editor: ScriptEditorModel
@@ -27,7 +28,24 @@ struct ScriptEditorView: View {
     @State private var preparing = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editingText = false
+    @FocusState private var editingTitle: Bool
+    @State private var scrolledCompact = false
+    @State private var headerTravel = EditorHeaderTravel()
+    @State private var headerHeight: CGFloat = 0
+    @State private var hintHeight: CGFloat = 0
+    @State private var sentenceTracker = ScrollChromeTracker()
+    @State private var draggingSentences = false
+    @State private var sentenceDragStart = CGFloat.zero
+    private var typing: Bool { editingText || editingTitle }
+    private var controlsCollapsed: Bool { scrolledCompact || typing }
+    private var topReserve: CGFloat { editingText ? 0 : headerHeight }
+    private var bottomReserve: CGFloat { typing ? 0 : hintHeight }
+    @State private var optionsVisible = false
+    @State private var pendingOption: ScriptOptionsSheet.Action?
+    @State private var readAloud = false
+    @State private var selectedTextRange = NSRange(location: 0, length: 0)
     @State private var readingPanel: ReadingPanel?
     @State private var reattaching: UUID?
     @State private var removedReading = false
@@ -38,57 +56,54 @@ struct ScriptEditorView: View {
         case list, edit(PronunciationRequest)
         var id: String { switch self { case .list: "list"; case .edit(let request): request.id.uuidString } }
     }
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
     private enum Section: String, CaseIterable { case text = "Text", sentences = "Sentences" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 12) {
-                TextField(t("讲稿标题", "Script title"), text: Binding(get: { editor.document.title }, set: { value in editor.change { $0.title = value } }))
-                    .font(.largeTitle.bold()).accessibilityIdentifier("script-title")
-                saveStatus
-                Button { editingText = false; estimateVisible = true } label: { ScriptMetricsView(text: editor.document.text).frame(minHeight: 44, alignment: .leading) }
-                    .buttonStyle(.plain).accessibilityHint(t("调整预计时长的语速", "Adjust the pace used for this estimate"))
-                    .accessibilityIdentifier("edit-speaking-estimate")
-                if editor.document.layoutNeedsReview {
-                    HStack(alignment: .top) {
-                        Label(t("分句和停顿需要检查", "Check sentence breaks and pauses"), systemImage: "text.badge.checkmark")
-                        Spacer(minLength: 4)
-                        Button(section == .text ? t("查看", "Review") : t("已检查", "Checked")) {
-                            if section == .text { editingText = false; section = .sentences }
-                            else { editor.change { $0.confirmLayout() } }
-                        }.fixedSize().accessibilityIdentifier("check-sentence-layout")
-                    }.font(.footnote).foregroundStyle(OraloStyle.readingAccent)
+            editorNotices
+            ZStack(alignment: .top) {
+                ZStack {
+                    if section == .text { textEditor.transition(.opacity).zIndex(1) }
+                    else { sentenceScrollView.transition(.opacity) }
                 }
-                if let reviewNotice {
-                    Label(reviewNotice, systemImage: reviewFocus == nil ? "clock.arrow.circlepath" : "scope")
-                        .font(.footnote).foregroundStyle(OraloStyle.readingAccent).accessibilityIdentifier("review-edit-location")
-                }
-                if reattaching != nil {
-                    HStack {
-                        Text(t("选择新的字词，再点「读音」重新定位。", "Select the new word, then choose Pronunciation."))
-                        Button(t("取消", "Cancel")) { reattaching = nil }
-                    }.font(.footnote).foregroundStyle(.secondary)
-                }
-                if let error = editor.error {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(error).font(.footnote)
-                        Button(t("重试保存", "Retry save")) { Task { _ = await editor.flush() } }
-                        ShareLink(item: editor.document.text) { Label(t("导出正文", "Export text"), systemImage: "square.and.arrow.up") }
-                    }.foregroundStyle(.orange).accessibilityIdentifier("save-error")
-                }
-            }.padding(.horizontal, 24).padding(.top, 16)
-            if section == .text { textEditor }
-            else { ScrollView { sentenceLayout.padding(24) } }
+                .clipped()
+                .animation(OraloMotion.transition(reduceMotion: reduceMotion), value: section)
+                // Keep the viewport and scroll indicator fixed throughout a drag.
+                // Keep header buttons above the native text view for hit testing.
+                topControls.zIndex(2)
+            }
+            .overlay(alignment: .bottom) { bottomControls }
+            .clipped()
+            .onChange(of: section) {
+                headerTravel.track(0, height: headerHeight)
+                scrolledCompact = false
+            }
         }
         .frame(maxWidth: 820)
         .frame(maxWidth: .infinity)
         .disabled(preparing)
-        .background(OraloStyle.canvas)
+        .background { OraloStyle.canvas.ignoresSafeArea() }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(t("备稿", "Prepare")).navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                if controlsCollapsed && !editingTitle {
+                    Button(action: revealControls) {
+                        HStack(spacing: 5) {
+                            Text(editor.document.localizedTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(t("展开讲稿工具", "Show script controls"))
+                    .accessibilityValue(editor.document.localizedTitle)
+                    .accessibilityIdentifier("expand-editor-controls")
+                } else {
+                    Text(t("备稿", "Prepare")).font(.headline)
+                }
+            }
             if !embedded {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Scripts", systemImage: "chevron.left") {
@@ -101,45 +116,37 @@ struct ScriptEditorView: View {
             }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button(t("排练一次", "Rehearse"), systemImage: "play.circle") { start(editor.library.preferences.value.followsVoice ? .voice : .manual, kind: .rehearsal) }
-                        .accessibilityIdentifier("rehearse-script")
-                    Button(t("讲稿记录", "Script records"), systemImage: "clock.arrow.circlepath") { editingText = false; historyVisible = true }
-                        .accessibilityIdentifier("rehearsal-history")
-                    Button(t("手动开讲", "Start manually"), systemImage: "hand.point.up.left") { start(.manual) }
-                        .accessibilityIdentifier("start-manual")
-                    Button(t("小窗提词", "Floating prompt"), systemImage: "pip") { startFloating() }
-                        .accessibilityIdentifier("open-floating-prompt")
-                    Button(t("保存", "Save")) { editingText = false; Task { _ = await editor.flush(finalizeOriginal: true) } }
-                        .accessibilityIdentifier("save-script")
-                    Button(t("撤销修改", "Undo"), systemImage: "arrow.uturn.backward") { editor.undo(); removedReading = false }
-                        .disabled(editor.history.isEmpty).accessibilityIdentifier("undo-edit")
-                    Button(t("读音标注", "Pronunciations"), systemImage: "character.phonetic") { editingText = false; readingPanel = .list }
-                        .accessibilityIdentifier("manage-pronunciations")
-                    Button(section == .text ? t("分句排版", "Sentence layout") : t("返回正文", "Back to text")) {
-                        editingText = false; section = section == .text ? .sentences : .text
-                    }.accessibilityIdentifier("toggle-sentences")
-                    if editor.document.hasCustomLayout {
-                        Button(t("重新自动分句", "Rebuild sentence layout"), systemImage: "text.alignleft") { resetLayout = true }
-                    }
-                    Menu(t("识别语言", "Speech language")) {
-                        Picker(t("识别语言", "Speech language"), selection: Binding(get: { editor.document.localeID }, set: { value in editor.change { $0.localeID = value } })) {
-                            Text("Mandarin").tag("zh-CN")
-                            Text("English (US)").tag("en-US")
-                        }
-                    }
-                    Button(t("查看原稿", "View original"), systemImage: "doc") { originalVisible = true }
-                    ShareLink(item: editor.document.text) { Label(t("导出正文", "Export text"), systemImage: "square.and.arrow.up") }
-                } label: { Image(systemName: "ellipsis") }
-                    .accessibilityLabel(t("讲稿选项", "Script options")).accessibilityIdentifier("script-options")
-                    .disabled(preparing)
+                Button(t("讲稿选项", "Script options"), systemImage: "ellipsis") {
+                    editingText = false
+                    editingTitle = false
+                    optionsVisible = true
+                }
+                .labelStyle(.iconOnly)
+                .accessibilityIdentifier("script-options")
+                .disabled(preparing)
             }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Done") { editingText = false }
+                Button("Done") { editingText = false; editingTitle = false }
             }
         }
-        .safeAreaInset(edge: .bottom) { startActions.frame(maxWidth: 820).frame(maxWidth: .infinity) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !typing { startActions.frame(maxWidth: 820).frame(maxWidth: .infinity).transition(.opacity) }
+        }
+        .sheet(isPresented: $optionsVisible, onDismiss: {
+            guard let action = pendingOption else { return }
+            pendingOption = nil
+            perform(action)
+        }) {
+            ScriptOptionsSheet(editor: editor, showingSentences: section == .sentences) { action in
+                // Change the page under the outgoing sheet, ready for the next tap.
+                switch action {
+                case .sentences, .undo, .save: perform(action)
+                default: pendingOption = action
+                }
+                optionsVisible = false
+            }
+        }
         .sheet(item: $readingPanel) { panel in
             switch panel {
             case .list: pronunciationList
@@ -155,6 +162,14 @@ struct ScriptEditorView: View {
                     return success ? nil : editor.error
                 })
             }
+        }
+        .fullScreenCover(isPresented: $readAloud) {
+            ScriptReadAloudView(document: editor.document, selection: selectedTextRange,
+                                canvas: OraloStyle.canvas, beforePlaying: { editor.library.floating.end() }) { snapshot, position in
+                PresentationScript(cues: snapshot.cues, confirmed: position, position: position,
+                                   pauseAfter: snapshot.pauseAfter, pronunciations: snapshot.pronunciations)
+            }
+            .preferredColorScheme(editor.library.preferences.value.appearance.colorScheme)
         }
         .sheet(isPresented: $originalVisible) { originalSheet }
         .sheet(item: $splitSegment) { segment in
@@ -201,6 +216,143 @@ struct ScriptEditorView: View {
         }
     }
 
+    private var topControls: some View {
+        ZStack(alignment: .top) {
+            if !editingText {
+                editorHeader
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(OraloStyle.canvas.padding(.trailing, 6).allowsHitTesting(false))
+                    .overlay(alignment: .bottom) { EditorFade(top: true, height: 16).offset(y: 16) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                    .modifier(SlidingEditorHeader(travel: headerTravel, height: headerHeight,
+                                                   progress: headerTravel.pinned || editingTitle ? 0 : 1))
+                    .animation(OraloMotion.reflow(reduceMotion: reduceMotion), value: headerTravel.pinned)
+                    .accessibilityHidden(scrolledCompact && !editingTitle)
+                    .transition(.opacity)
+            }
+            EditorFade(top: true, height: typing ? 18 : 28)
+                .opacity(controlsCollapsed && !editingTitle ? 1 : 0)
+                .animation(OraloMotion.feedback(reduceMotion: reduceMotion), value: controlsCollapsed)
+        }
+        .animation(OraloMotion.transition(reduceMotion: reduceMotion), value: editingText)
+    }
+
+    private var editorHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField(t("讲稿标题", "Script title"), text: Binding(get: { editor.document.title }, set: { value in editor.change { $0.title = value } }))
+                .font(editingTitle ? .title3.bold() : .largeTitle.bold())
+                .focused($editingTitle)
+                .accessibilityIdentifier("script-title")
+                .accessibilityHidden(scrolledCompact && !editingTitle)
+            if !editingTitle {
+                saveStatus
+                Button { editingText = false; estimateVisible = true } label: {
+                    ScriptMetricsView(text: editor.document.text, localeID: editor.document.localeID)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityHint(t("调整预计时长的语速", "Adjust the pace used for this estimate"))
+                .accessibilityIdentifier("edit-speaking-estimate")
+                .accessibilityHidden(scrolledCompact)
+                if editor.document.layoutNeedsReview {
+                    HStack(alignment: .top) {
+                        Label(t("分句和停顿需要检查", "Check sentence breaks and pauses"), systemImage: "text.badge.checkmark")
+                        Spacer(minLength: 4)
+                        Button(section == .text ? t("查看", "Review") : t("已检查", "Checked")) {
+                            if section == .text { editingText = false; section = .sentences }
+                            else { editor.change { $0.confirmLayout() } }
+                        }.fixedSize().accessibilityIdentifier("check-sentence-layout")
+                    }.font(.footnote).foregroundStyle(OraloStyle.readingAccent)
+                }
+            }
+        }
+        .padding(.horizontal, 24).padding(.top, editingTitle ? 4 : 16)
+    }
+
+    @ViewBuilder private var editorNotices: some View {
+        if reviewNotice != nil || reattaching != nil || editor.error != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let reviewNotice {
+                    Label(reviewNotice, systemImage: reviewFocus == nil ? "clock.arrow.circlepath" : "scope")
+                        .font(.footnote).foregroundStyle(OraloStyle.readingAccent).accessibilityIdentifier("review-edit-location")
+                }
+                if reattaching != nil {
+                    HStack {
+                        Text(t("选择新的字词，再点「读音」重新定位。", "Select the new word, then choose Pronunciation."))
+                        Button(t("取消", "Cancel")) { reattaching = nil }
+                    }.font(.footnote).foregroundStyle(.secondary)
+                }
+                if let error = editor.error {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(error).font(.footnote)
+                        Button(t("重试保存", "Retry save")) { Task { _ = await editor.flush() } }
+                        ShareLink(item: editor.document.text) { Label(t("导出正文", "Export text"), systemImage: "square.and.arrow.up") }
+                    }.foregroundStyle(.orange).accessibilityIdentifier("save-error")
+                }
+            }.padding(.horizontal, 24)
+        }
+    }
+
+    private func perform(_ action: ScriptOptionsSheet.Action) {
+        switch action {
+        case .listen: readAloud = true
+        case .rehearse: start(editor.library.preferences.value.followsVoice ? .voice : .manual, kind: .rehearsal)
+        case .manual: start(.manual)
+        case .floating: startFloating()
+        case .history: historyVisible = true
+        case .pronunciations: readingPanel = .list
+        case .rebuild: resetLayout = true
+        case .original: originalVisible = true
+        case .sentences: section = section == .text ? .sentences : .text
+        case .undo: editor.undo(); removedReading = false
+        case .save: Task { _ = await editor.flush(finalizeOriginal: true) }
+        }
+    }
+
+    private func revealControls() {
+        headerTravel.pinned = headerTravel.distance > 0
+        editingText = false; editingTitle = false; scrolledCompact = false
+    }
+
+    private func handleScroll(_ intent: ScrollChromeTracker.Intent) {
+        guard !typing else { return }
+        let compact = intent == .collapse
+        headerTravel.pinned = !compact && headerTravel.distance > 0
+        if scrolledCompact != compact { scrolledCompact = compact }
+    }
+
+    private var sentenceScrollView: some View {
+        ScrollView {
+            sentenceLayout.padding(24).padding(.top, topReserve).padding(.bottom, 16)
+        }
+            .accessibilityIdentifier("sentence-scroll")
+            .onScrollGeometryChange(for: EditorScrollPosition.self) { geometry in
+                EditorScrollPosition(offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                    limit: max(0, geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height),
+                    height: geometry.containerSize.height)
+            } action: { previous, position in
+                headerTravel.track(position.offset, height: headerHeight)
+                guard draggingSentences else { return }
+                // Header/keyboard reflow is not a change in the user's scroll direction.
+                guard abs(previous.height - position.height) < 0.5 else {
+                    sentenceTracker.begin(); sentenceDragStart = position.offset; return
+                }
+                if let intent = sentenceTracker.update(translation: sentenceDragStart - position.offset,
+                    offset: position.offset, limit: position.limit) {
+                    handleScroll(intent)
+                }
+            }
+            .onScrollPhaseChange { _, phase, context in
+                draggingSentences = phase == .interacting
+                if draggingSentences {
+                    sentenceTracker.begin()
+                    sentenceDragStart = context.geometry.contentOffset.y + context.geometry.contentInsets.top
+                }
+            }
+    }
+
     private var saveStatus: some View {
         HStack(spacing: 6) {
             Image(systemName: editor.error != nil ? "exclamationmark.circle" : editor.saving ? "arrow.triangle.2.circlepath" : editor.dirty ? "circle.dotted" : "checkmark.circle")
@@ -233,12 +385,35 @@ struct ScriptEditorView: View {
     }
 
     private var textEditor: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            PronunciationTextEditor(document: editor.document, editing: $editingText,
-                                    change: editor.changeText, edit: editor.editText, selectReading: selectReading, focus: reviewFocus)
-            Text(t("选中字词，点「读音」添加拼音或音标。", "Select a word, then choose Pronunciation to add a reading."))
-                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.bottom, 4)
+        PronunciationTextEditor(document: editor.document, editing: $editingText,
+                                change: editor.changeText, edit: editor.editText, selectReading: selectReading,
+                                focus: reviewFocus, selectionChanged: { selectedTextRange = $0 },
+                                compositionChanged: editor.compositionChanged,
+                                scrollIntent: handleScroll, topReserve: topReserve, bottomReserve: bottomReserve,
+                                headerPinned: headerTravel.pinned || editingTitle,
+                                scrollPosition: { headerTravel.track($0, height: headerHeight) })
+    }
+
+    private var bottomControls: some View {
+        ZStack(alignment: .bottom) {
+            EditorFade(top: false, height: typing ? 24 : 32)
+            if section == .text && !typing && !scrolledCompact {
+                Text(t("选中词语，轻点「读音」添加注音。", "Select a word and tap Pronunciation to add a reading."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .padding(.horizontal, 24).padding(.vertical, 4).padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(OraloStyle.canvas.padding(.trailing, 6))
+                    .overlay(alignment: .top) { EditorFade(top: false, height: 24).offset(y: -24) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { hintHeight = $0 }
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+            } else if section == .sentences && !typing {
+                EditorFade(top: false, height: 32).padding(.bottom, 16)
+                    .background(alignment: .bottom) { OraloStyle.canvas.frame(height: 16) }
+                    .opacity(scrolledCompact ? 0 : 1)
+            }
         }
+        .allowsHitTesting(false)
+        .animation(OraloMotion.reflow(reduceMotion: reduceMotion), value: scrolledCompact)
     }
 
     private func selectReading(_ range: NSRange) {
@@ -253,7 +428,7 @@ struct ScriptEditorView: View {
             let context = source.substring(with: source.rangeOfComposedCharacterSequences(for: contextRange))
                 .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
             editingText = false
-            readingPanel = .edit(PronunciationRequest(span: TextSpan(chosen), term: term, context: context, existing: existing))
+            readingPanel = .edit(PronunciationRequest(span: TextSpan(chosen), term: term, language: editor.document.language, context: context, existing: existing))
         } catch { editor.actionError = AppCopy.error(error) }
     }
 
@@ -288,7 +463,7 @@ struct ScriptEditorView: View {
                     }.padding(.vertical, 6)
                 }
                 SwiftUI.Section(t("读音来源", "Sources")) {
-                    Text(t("中文：系统拼音转换，可自行校正。英文：离线 ipa-dict 美式音标。试听：系统单词示范音。", "Chinese: system transliteration, with manual corrections. English: offline ipa-dict US IPA. Audio: system word examples."))
+                    Text(t("参考读音来自本机转写和内置的 ipa-dict 词典。有多种读法时，可从中选择。试听时，系统语音朗读原词。", "Oralo suggests readings using on-device transliteration and the built-in ipa-dict dictionary. If several readings are available, choose one. The system voice reads the original word."))
                         .font(.footnote).foregroundStyle(.secondary)
                     NavigationLink(t("开源许可", "Open-source licenses")) {
                         ScrollView { Text(licenseText).font(.footnote).textSelection(.enabled).padding(24) }
@@ -354,12 +529,20 @@ struct ScriptEditorView: View {
 
     private var startActions: some View {
         Button { start(editor.library.preferences.value.followsVoice ? .voice : .manual) } label: {
-            Label(preparing ? t("保存中…", "Saving…") : t("开讲", "Start speaking"), systemImage: "arrow.up.right")
-                .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+            Group {
+                if preparing { ProgressView().tint(.white) }
+                else { Image(systemName: "play.fill").font(.title2) }
+            }
+            .frame(width: 52, height: 52)
         }
         .modifier(PreparePrimaryButton())
+        .accessibilityLabel(preparing ? t("保存中…", "Saving…") : t("开讲", "Start speaking"))
         .accessibilityIdentifier("start-voice")
-        .padding(.horizontal, 24).padding(.vertical, 10).disabled(preparing)
+        .scaleEffect(controlsCollapsed ? 0.70 : 1)
+        .animation(OraloMotion.reflow(reduceMotion: reduceMotion), value: controlsCollapsed)
+        .frame(maxWidth: .infinity, minHeight: 84, maxHeight: 84)
+        .padding(.top, -16)
+        .disabled(preparing)
     }
 
     private func startFloating() {
@@ -432,6 +615,58 @@ struct ScriptEditorView: View {
     }
 }
 
+// Only the header observes the first few lines of travel. Long scrolling and
+// momentum past that point don't cause SwiftUI to update the text editor.
+@Observable private final class EditorHeaderTravel {
+    var distance: CGFloat = 0
+    var pinned = false
+    func track(_ offset: CGFloat, height: CGFloat) {
+        let next = min(max(0, offset), height)
+        if distance != next { distance = next }
+        if next == 0 && pinned { pinned = false }
+    }
+}
+
+private struct SlidingEditorHeader: ViewModifier, Animatable {
+    let travel: EditorHeaderTravel
+    let height: CGFloat
+    var progress: CGFloat
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        // Track the first line from the very first pixel. A deliberate reversal
+        // slides the header back over the text without moving the underlying view.
+        let lift = min(travel.distance, progress * height)
+        content.offset(y: -lift)
+            .allowsHitTesting(height == 0 || lift < height)
+    }
+}
+
+private struct EditorFade: View {
+    let top: Bool
+    let height: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let canvas = OraloStyle.canvas
+        LinearGradient(colors: [canvas, canvas.opacity(0.78), canvas.opacity(0.2), canvas.opacity(0)],
+                       startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top)
+            .frame(height: height).padding(.trailing, 6)
+            .opacity(reduceTransparency ? 0 : 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct EditorScrollPosition: Equatable {
+    let offset: CGFloat
+    let limit: CGFloat
+    let height: CGFloat
+}
+
 private struct SplitSentenceView: View {
     let segment: ScriptSegment
     let split: (Int) -> Void
@@ -462,7 +697,7 @@ private struct SplitSentenceView: View {
 
 private struct PreparePrimaryButton: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26, *) { content.buttonStyle(.glassProminent).buttonBorderShape(.capsule) }
-        else { content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+        if #available(iOS 26, *) { content.buttonStyle(.glassProminent).buttonBorderShape(.circle) }
+        else { content.buttonStyle(.borderedProminent).buttonBorderShape(.circle) }
     }
 }

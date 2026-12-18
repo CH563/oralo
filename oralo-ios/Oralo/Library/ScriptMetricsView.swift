@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ScriptMetricsView: View {
     let text: String
+    var localeID: String = "zh-CN"
     var preferences = ReadingPreferencesStore.shared
     @State private var metrics = ScriptMetrics(text: "")
     private var counts: String {
@@ -25,9 +26,9 @@ struct ScriptMetricsView: View {
             VStack(alignment: .leading, spacing: 4) { Text(counts); Label(estimate, systemImage: "clock") }
         }.font(.caption).foregroundStyle(.secondary)
             .accessibilityElement(children: .combine).accessibilityIdentifier("script-metrics")
-            .task(id: text) {
-                let content = text
-                let value = await Task.detached(priority: .userInitiated) { ScriptMetrics(text: content) }.value
+            .task(id: localeID + "\u{0}" + text) {
+                let content = text, language = localeID
+                let value = await Task.detached(priority: .userInitiated) { ScriptMetrics(text: content, localeID: language) }.value
                 guard !Task.isCancelled else { return }
                 metrics = value
             }
@@ -36,7 +37,7 @@ struct ScriptMetricsView: View {
 
 struct SpeakingEstimateSettings: View {
     var preferences = ReadingPreferencesStore.shared
-    private func t(_ zh: String, _ en: String) -> String { AppCopy.bilingual(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { AppCopy.bilingual(zh, en) }
     var body: some View {
         Form {
             Section {
@@ -48,14 +49,14 @@ struct SpeakingEstimateSettings: View {
                 Slider(value: Binding(get: { preferences.value.englishWordsPerMinute }, set: { value in preferences.update { $0.englishWordsPerMinute = value } }), in: 100...220, step: 10) {
                     Text(t("英文估算语速", "English estimate pace"))
                 }.accessibilityIdentifier("estimate-english-pace")
-            } footer: {
-                Text(t("按正文朗读估算，不含自由发挥、问答和长停顿。数字和缩写的读法也会影响时长。", "Estimated from reading the script. Ad-libs, questions and long pauses add time. Numbers and abbreviations can take longer to say."))
+                LabeledContent(t("日语", "Japanese"), value: t("\(Int(preferences.value.japaneseCharactersPerMinute)) 字 / 分钟", "\(Int(preferences.value.japaneseCharactersPerMinute)) characters / min"))
+                Slider(value: Binding(get: { preferences.value.japaneseCharactersPerMinute }, set: { value in preferences.update { $0.japaneseCharactersPerMinute = value } }), in: 160...600, step: 10) { Text(t("日语估算语速", "Japanese estimate pace")) }
+                LabeledContent(t("韩语", "Korean"), value: t("\(Int(preferences.value.koreanSyllablesPerMinute)) 音节 / 分钟", "\(Int(preferences.value.koreanSyllablesPerMinute)) syllables / min"))
+                Slider(value: Binding(get: { preferences.value.koreanSyllablesPerMinute }, set: { value in preferences.update { $0.koreanSyllablesPerMinute = value } }), in: 140...500, step: 10) { Text(t("韩语估算语速", "Korean estimate pace")) }
             }
             Section {
-                Text(t("这里只调整预计时长，AI 仍跟随你的语速。", "This changes the estimate only. AI following stays at your pace."))
-                    .font(.footnote).foregroundStyle(.secondary)
                 Button(t("恢复默认估算", "Reset estimate pace")) {
-                    preferences.update { $0.chineseCharactersPerMinute = 240; $0.englishWordsPerMinute = 140 }
+                    preferences.update { $0.chineseCharactersPerMinute = 240; $0.englishWordsPerMinute = 140; $0.japaneseCharactersPerMinute = 320; $0.koreanSyllablesPerMinute = 280 }
                 }
             }
         }.navigationTitle(t("预计演讲时长", "Speaking estimate")).navigationBarTitleDisplayMode(.inline)
@@ -65,7 +66,7 @@ struct SpeakingEstimateSettings: View {
 struct PresentationOptionsView: View {
     var preferences = ReadingPreferencesStore.shared
     @Environment(\.dismiss) private var dismiss
-    private func t(_ zh: String, _ en: String) -> String { AppCopy.bilingual(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { AppCopy.bilingual(zh, en) }
     var body: some View {
         NavigationStack {
             Form {
@@ -76,8 +77,6 @@ struct PresentationOptionsView: View {
                         .font(.title2.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 20)
                         .scaleEffect(x: preferences.value.mirrorsText ? -1 : 1, y: 1)
                         .accessibilityLabel(t("镜像效果预览", "Mirror preview"))
-                } footer: {
-                    Text(t("用于镜面提词设备。正文、注音和高亮一起翻转；按钮保持正常，开关不会改变阅读位置。", "For a teleprompter mirror. Text, readings and highlights flip together. Controls stay readable and your position is kept."))
                 }
             }.navigationTitle(t("演讲选项", "Presentation options")).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("完成", "Done")) { dismiss() }.accessibilityIdentifier("close-presentation-options") } }

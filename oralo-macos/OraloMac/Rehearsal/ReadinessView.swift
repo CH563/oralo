@@ -13,49 +13,59 @@ struct StartRequest: Identifiable {
 }
 
 @MainActor @Observable final class MacReadiness {
-    enum State { case idle, checking, ready, needsModel, unavailable }
+    enum State { case idle, checking, downloading, ready, unavailable }
     private(set) var state = State.idle
     private(set) var message = ""
     private(set) var levels: [Float] = Array(repeating: 0, count: 23)
     private(set) var heardSound = false
+    private(set) var downloadProgress: Double?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var capture = MicrophoneCapture()
-    @ObservationIgnored private var cancelDownload: (() -> Void)?
+    @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var token = UUID()
     func stop() {
-        token = UUID(); task?.cancel(); task = nil; cancelDownload?(); cancelDownload = nil; capture.stop()
+        token = UUID(); task?.cancel(); task = nil; progressTask?.cancel(); progressTask = nil; capture.stop()
     }
-    func check(locale: String, compatibility: Bool, download: Bool = false) {
+    static func speechAuthorization(
+        request: (@escaping @Sendable (SFSpeechRecognizerAuthorizationStatus) -> Void) -> Void = { handler in
+            SFSpeechRecognizer.requestAuthorization(handler)
+        }
+    ) async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            // Speech may reply on a background queue. Only resume the continuation here;
+            // the awaiting readiness task resumes on MainActor before updating UI state.
+            request { @Sendable status in continuation.resume(returning: status) }
+        }
+    }
+
+    func check(locale: String, compatibility: Bool) {
         stop(); let current = UUID(); token = current
-        state = .checking; heardSound = false
+        state = .checking; heardSound = false; downloadProgress = nil
         levels = Array(repeating: 0, count: 23)
         message = MacCopy.text("检查设备端识别…", "Checking on-device recognition…")
-        task = Task {
+        task = Task { [self] in
             do {
                 if !compatibility, #available(macOS 26, *) {
-                    guard SpeechTranscriber.isAvailable,
-                          let language = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: locale)) else {
-                        throw SpeechFailure.unavailable("This device or language does not support the new speech model. Try Compatibility mode, or use manual cue selection.")
-                    }
-                    try Task.checkCancellation()
-                    let module = SpeechTranscriber(locale: language, preset: .timeIndexedProgressiveTranscription)
-                    let status = await AssetInventory.status(forModules: [module])
-                    try Task.checkCancellation()
-                    guard status != .unsupported else { throw SpeechFailure.unavailable("The speech model is unavailable for this language on this device.") }
-                    if status != .installed {
-                        guard download else { throw SpeechFailure.modelRequired }
-                        message = MacCopy.text("下载设备端语音模型…", "Downloading on-device speech model…")
-                        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-                            try Task.checkCancellation()
-                            cancelDownload = { request.progress.cancel() }
-                            try await request.downloadAndInstall()
-                            cancelDownload = nil
+                    let configuration = try await ModernSpeechSource.transcriber(locale: Locale(identifier: locale))
+                    progressTask = Task { [weak self] in
+                        while !Task.isCancelled {
+                            guard let self, self.token == current else { return }
+                            if let progress = SpeechModelPreparation.shared.progress(for: configuration.locale.identifier) {
+                                self.state = .downloading
+                                self.downloadProgress = progress.totalUnitCount > 0 ? min(1, max(0, progress.fractionCompleted)) : nil
+                                self.message = MacCopy.text("正在自动下载语音模型。完成后可在此 Mac 上复用。", "Downloading the speech model automatically. Once ready, it can be reused on this Mac.")
+                            }
+                            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
                         }
                     }
+                    try await ModernSpeechSource.prepareModel(configuration.module, locale: configuration.locale)
+                    try Task.checkCancellation()
+                    guard token == current else { return }
+                    progressTask?.cancel(); progressTask = nil
+                    state = .checking; downloadProgress = nil
+                    message = MacCopy.text("模型已就绪，检查麦克风…", "Model ready. Checking microphone…")
                 } else {
-                    let authorization = await withCheckedContinuation { continuation in
-                        SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-                    }
+                    let authorization = await Self.speechAuthorization()
                     try Task.checkCancellation()
                     guard authorization == .authorized else {
                         throw SpeechFailure.permission("Speech recognition access is off. Enable it in Settings, or use manual cue selection.")
@@ -82,8 +92,8 @@ struct StartRequest: Identifiable {
                 }
             } catch {
                 guard token == current, !Task.isCancelled else { return }
-                capture.stop()
-                if case SpeechFailure.modelRequired = error { state = .needsModel } else { state = .unavailable }
+                capture.stop(); progressTask?.cancel(); progressTask = nil
+                state = .unavailable; downloadProgress = nil
                 message = MacCopy.error(error)
             }
         }
@@ -106,13 +116,13 @@ struct ReadinessView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(MacCopy.text("准备开讲", "Ready when you are")).font(.title.bold())
-                    Text(request.document.displayTitle).foregroundStyle(.secondary).lineLimit(2)
+                    Text(request.document.localizedTitle).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer()
                 Button { readiness.stop(); dismiss() } label: { Image(systemName: "xmark") }
                     .help(MacCopy.text("关闭", "Close")).accessibilityLabel(MacCopy.text("关闭", "Close")).keyboardShortcut(.cancelAction)
             }
-            Text(MacCopy.metrics(request.document.text, preferences: model.preferences)).font(.callout).foregroundStyle(.secondary)
+            Text(MacCopy.metrics(request.document.text, localeID: request.document.localeID, preferences: model.preferences)).font(.callout).foregroundStyle(.secondary)
             Picker(MacCopy.text("提词方式", "Prompt mode"), selection: $mode) {
                 ForEach(PromptMode.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented)
@@ -120,11 +130,21 @@ struct ReadinessView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if mode == .voice {
                         HStack {
-                            Label(request.document.localeID == "zh-CN" ? MacCopy.text("普通话 · 设备端识别", "Mandarin · on-device") : "English · on-device", systemImage: "waveform")
+                            Label((ScriptLanguage(localeID: request.document.localeID)?.nativeName ?? request.document.localeID) + " · " + MacCopy.text("设备端识别", "On-device recognition"), systemImage: "waveform")
                             Spacer()
                             if readiness.state == .checking { ProgressView().controlSize(.small) }
                         }
                         Text(readiness.message).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        if readiness.state == .downloading {
+                            if let progress = readiness.downloadProgress {
+                                HStack {
+                                    ProgressView(value: progress).accessibilityLabel(MacCopy.text("语音模型下载进度", "Speech model download progress"))
+                                    Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit().font(.caption)
+                                }
+                            } else {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
                         HStack {
                             SoundWave(levels: readiness.levels, active: readiness.state == .ready)
                             Spacer()
@@ -132,10 +152,7 @@ struct ReadinessView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         HStack {
-                            if readiness.state == .needsModel {
-                                Button(MacCopy.text("下载模型", "Download model")) { check(download: true) }
-                            }
-                            Button(MacCopy.text("重新检查", "Check again")) { check() }.disabled(readiness.state == .checking)
+                            Button(MacCopy.text("重新检查", "Check again")) { check() }.disabled(readiness.state == .checking || readiness.state == .downloading)
                             Button(MacCopy.text("系统声音设置", "Sound settings")) {
                                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")!)
                             }
@@ -170,9 +187,9 @@ struct ReadinessView: View {
             .onChange(of: mode) { check() }
             .onDisappear { readiness.stop() }
     }
-    private func check(download: Bool = false) {
+    private func check() {
         readiness.stop()
-        if mode == .voice { readiness.check(locale: request.document.localeID, compatibility: model.preferences.compatibility, download: download) }
+        if mode == .voice { readiness.check(locale: request.document.localeID, compatibility: model.preferences.compatibility) }
     }
 }
 

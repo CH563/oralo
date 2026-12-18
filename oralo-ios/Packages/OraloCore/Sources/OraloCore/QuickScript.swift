@@ -7,7 +7,30 @@ public struct QuickScript: Equatable, Sendable {
 
     /// Pass the app's resolved localization, never the keyboard or device region.
     public static func sample(localization: String) -> QuickScript {
-        switch localization {
+        let locale = Locale.Language(identifier: localization)
+        let language = locale.languageCode?.identifier == "zh" && locale.script?.identifier == "Hant"
+            ? "zh-Hant" : localization
+        switch language {
+        case "ja", "ja-JP":
+            return QuickScript(title: "チームの四半期報告", text: """
+            皆さん、今日は今期のチームの成果をご報告します。
+            売上は18パーセント増加し、納期は12日まで短縮しました。
+            次に、基盤を強化し、roadmap を見直します。
+            お客様の声を聞き、品質と使いやすさを改善します。
+            ここで、チームで協力して解決した事例をご紹介します。
+            計画に戻り、来月は最初の検証を行います。
+            ご清聴ありがとうございました。ご質問をお待ちしています。
+            """, localeID: "ja-JP")
+        case "ko", "ko-KR":
+            return QuickScript(title: "팀 분기 보고", text: """
+            안녕하세요. 오늘은 이번 분기 팀의 성과를 말씀드리겠습니다.
+            매출은 18퍼센트 증가했고, 납품 기간은 12일로 줄었습니다.
+            다음으로 기반을 강화하고 roadmap을 개선하겠습니다.
+            고객의 의견을 듣고 품질과 사용성을 높이겠습니다.
+            여기서 팀이 함께 문제를 해결한 사례를 소개하겠습니다.
+            계획으로 돌아가서, 다음 달에는 첫 검증을 진행하겠습니다.
+            경청해 주셔서 감사합니다. 질문을 받겠습니다.
+            """, localeID: "ko-KR")
         case "zh-Hant":
             return QuickScript(title: "團隊季度匯報", text: """
             大家好，今天匯報本季的團隊進展。

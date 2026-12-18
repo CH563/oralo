@@ -2,6 +2,8 @@ import Foundation
 
 enum MacErrorCopy {
     static let translations: [String: String] = [
+        "Preparing speech model automatically…": "正在自动准备语音模型…",
+        "The speech model is not ready yet. Check your connection and available storage, then try again.": "语音模型尚未就绪，请检查网络和可用空间后重试。",
         "A newer rehearsal record has already been saved.": "已有较新的排练记录保存。",
         "A speech model is needed for this language. Download it before starting.": "此语言需要设备端语音模型，请先下载或改用手动模式。",
         "Add": "添加",
@@ -33,7 +35,7 @@ enum MacErrorCopy {
         "Engine": "识别引擎",
         "English": "英语",
         "English (US)": "英语（美国）",
-        "Enter a reading of 1–80 characters on one line.": "请输入 1–80 个字符的单行读音。",
+        "Enter a reading of 1–80 characters on one line.": "无法保存此读音，请选择其他读法或缩短选词范围。",
         "Exit": "结束",
         "Find a script": "搜索讲稿",
         "Following": "跟随中",
@@ -119,7 +121,7 @@ enum MacErrorCopy {
         "This file is not readable UTF-8 or UTF-16 text. Export it as UTF-8 TXT and try again. Nothing was imported.": "无法按 UTF-8 或 UTF-16 读取，请导出为 UTF-8 TXT 后重试。未导入内容。",
         "This library was saved by a newer version of Oralo. Update the app to open it. Existing files have not been changed.": "稿库由较新版本的 Oralo 保存，请更新 App 后打开。现有文件未更改。",
         "This script changed elsewhere. Your edits are still here. Copy them before reopening the saved script.": "讲稿已在其他位置更改，当前修改仍在这里。请先复制，再重新打开已保存的讲稿。",
-        "This selection overlaps an existing pronunciation. Edit or remove that hint first.": "所选范围与已有读音重叠，请先编辑或移除原标注。",
+        "This selection overlaps an existing pronunciation. Edit or remove that hint first.": "选词范围与已有注音重叠，请重新选词或先移除已有注音。",
         "Undo": "撤销修改",
         "Untitled script": "未命名讲稿",
         "Voice following": "语音跟随",

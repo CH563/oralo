@@ -28,7 +28,7 @@ struct PronunciationReviewView: View {
     private var review: PronunciationReview? { record?.pronunciationReviews?.first { $0.cueID == request.cueID } }
     private var currentRange: TextSpan? { request.snapshot.editRange(cueID: request.cueID, in: editor.document) }
     private var focus: ScriptTextFocus? { currentRange.map { ScriptTextFocus(id: request.id, range: $0.nsRange) } }
-    private func t(_ zh: String, _ en: String) -> String { AppCopy.bilingual(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { AppCopy.bilingual(zh, en) }
     private var status: String? {
         guard let review else { return nil }
         switch review.status {
@@ -130,7 +130,7 @@ struct PronunciationReviewView: View {
             let span = existing?.span?.nsRange ?? range
             let term = try editor.document.pronunciationSelection(span)
             selecting = false; searchFocused = false
-            selection = PronunciationRequest(span: TextSpan(span), term: term, context: context(for: span), existing: existing)
+            selection = PronunciationRequest(span: TextSpan(span), term: term, language: editor.document.language, context: context(for: span), existing: existing)
         } catch { self.error = AppCopy.error(error) }
     }
     private func historicalSpan(for range: TextSpan?) -> TextSpan? {

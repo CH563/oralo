@@ -121,7 +121,7 @@ struct CustomHighlightWell: NSViewRepresentable {
             // user's tab after assigning the color, including grayscale mode.
             panel.color = color.wrappedValue.nsColor
             panel.mode = NSColorPanel.Mode(rawValue: mode.wrappedValue) ?? .wheel
-            panel.level = .floating; panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
+            panel.isFloatingPanel = true; panel.level = max(owner.level, PromptPanel.presentationLevel); panel.hidesOnDeactivate = false
             panel.becomesKeyOnlyIfNeeded = true; panel.isReleasedWhenClosed = false
             panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]
             panel.delegate = self

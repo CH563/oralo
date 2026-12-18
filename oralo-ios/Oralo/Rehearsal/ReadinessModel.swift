@@ -18,7 +18,7 @@ final class ReadinessModel {
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var lastLevel = Date.distantPast
     @ObservationIgnored private var wasMonitoringBattery = false
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
 
     func appear() {
         wasMonitoringBattery = UIDevice.current.isBatteryMonitoringEnabled

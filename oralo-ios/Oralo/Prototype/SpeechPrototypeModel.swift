@@ -1,3 +1,4 @@
+import OraloServices
 import AVFoundation
 import Observation
 import OraloCore
@@ -83,7 +84,7 @@ final class SpeechPrototypeModel {
     /// One saved revision per presentation. The build 5 matching and display paths are reused.
     init(snapshot: ScriptSnapshot, capturePolicy: MicrophoneCapture.SessionPolicy = .exclusive) throws {
         self.capturePolicy = capturePolicy
-        follower = try FollowEngine(cues: snapshot.cues)
+        follower = try FollowEngine(cues: snapshot.cues, localeID: snapshot.localeID)
         draft = snapshot.cues.map(\.text).joined(separator: "\n")
         localeID = snapshot.localeID
         status = "Ready to speak"
@@ -198,6 +199,7 @@ final class SpeechPrototypeModel {
 
     func start(downloadModels: Bool = false) {
         guard !busy else { return }
+        SpeechAudioCoordinator.shared.claim(self) { [weak self] in self?.pause() }
         #if DEBUG
         if startSessionReplayIfRequested() { return }
         #endif
@@ -289,7 +291,7 @@ final class SpeechPrototypeModel {
         guard !cues.isEmpty, cues.count <= 500, cues.allSatisfy({ $0.text.count <= 400 }) else {
             throw SpeechFailure.unavailable("Use 1–500 sentences, with no sentence longer than 400 characters. Add punctuation or line breaks to split long passages.")
         }
-        let engine = try FollowEngine(cues: cues)
+        let engine = try FollowEngine(cues: cues, localeID: localeID)
         pause(reason: "Ready for a test")
         draft = text
         follower = engine

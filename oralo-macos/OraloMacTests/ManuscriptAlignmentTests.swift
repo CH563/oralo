@@ -1,9 +1,263 @@
 import AppKit
+import SwiftUI
 import Testing
 import OraloCore
 @testable import OraloMac
 
 @MainActor struct ManuscriptAlignmentTests {
+    @Test func readAloudUsesThePresentationWindowWithoutStartingASession() throws {
+        let model = MacAppModel()
+        let windows = model.windows
+        defer { windows.end(completed: false, review: false) }
+        model.route = .editor
+        model.library.editor = ScriptEditorModel(document: ScriptDocument(text: ""), library: model.library)
+        #expect(!model.canReadAloud)
+        model.readAloud()
+        #expect(windows.readerWindow == nil)
+
+        let sample = QuickScript.sample(localization: "zh-Hans")
+        let document = ScriptDocument(title: "团队季度汇报", text: sample.text)
+        let editor = ScriptEditorModel(document: document, library: model.library)
+        model.library.editor = editor
+        let selected = (document.text as NSString).range(of: "roadmap")
+        editor.selectedRange = selected
+        var reviewed = false
+        windows.onFinished = { _ in reviewed = true }
+        #expect(model.canReadAloud)
+        model.readAloud()
+        let window = try #require(windows.readerWindow)
+        let preview = try #require(windows.preview)
+        #expect(window.identifier?.rawValue == "presentation-window")
+        #expect(window.contentView is NSHostingView<PresentationView>)
+        #expect(window.sheetParent == nil)
+        #expect(window.styleMask.contains(.resizable))
+        #expect(preview.selection == selected)
+        #expect(preview.layout.snapshot.cues.map(\.text) == document.segments.map(\.text))
+        #expect(windows.session == nil)
+        #expect(!windows.floatingVisible)
+        #expect(model.rehearsals.activeSessions.isEmpty)
+        model.readAloud()
+        #expect(windows.preview === preview)
+        #expect(windows.readerWindow === window)
+        editor.selectedRange = NSRange(location: 0, length: 0)
+        model.readAloud()
+        #expect(windows.preview !== preview)
+        #expect(windows.readerWindow === window)
+        #expect(windows.preview?.selection == editor.selectedRange)
+        let frame = window.frame
+        var changed = document
+        changed.replaceText("这是修改后的讲稿。")
+        windows.readAloud(changed, selection: editor.selectedRange)
+        #expect(windows.readerWindow === window)
+        #expect(window.frame == frame)
+        #expect(windows.preview?.layout.snapshot.cues.map(\.text) == changed.segments.map(\.text))
+        window.performClose(nil)
+        #expect(windows.mode == nil)
+        #expect(windows.readerWindow == nil)
+        #expect(windows.closingTask == nil)
+        #expect(windows.lastRecorder == nil)
+        #expect(!reviewed)
+        #expect(!editor.dirty)
+        #expect(model.canReadAloud)
+    }
+
+    @Test func liveAndPreviewModesAreExclusiveAndShareTheReader() throws {
+        let windows = PresentationWindows(preferences: MacPreferences())
+        let document = ScriptDocument(text: "One sentence. Another sentence.", localeID: "en-US")
+        let session = try MacSpeechSession(snapshot: document.snapshot(), document: document, mode: .manual)
+        defer {
+            windows.end(completed: false, review: false)
+            session.end()
+        }
+        windows.begin(session, floating: false)
+        let live = try #require(windows.readerWindow)
+        #expect(live.contentView is NSHostingView<PresentationView>)
+        let size = live.frame.size
+        windows.readAloud(document, selection: .init(location: 0, length: 0))
+        #expect(windows.session === session)
+        #expect(windows.preview == nil)
+        windows.finish()
+        windows.readAloud(document, selection: .init(location: 0, length: 0))
+        let reader = try #require(windows.readerWindow)
+        #expect(reader.identifier == live.identifier)
+        #expect(reader.frame.size == size)
+        #expect(reader.minSize == live.minSize)
+        #expect(reader.styleMask == live.styleMask)
+        windows.begin(session, floating: true)
+        #expect(windows.session == nil)
+        #expect(!windows.floatingVisible)
+        windows.finish()
+        #expect(windows.mode == nil)
+        #expect(windows.readerWindow == nil)
+    }
+
+    @Test func userScrollCompactsManuscriptWithoutChangingSelection() {
+        let document = ScriptDocument(text: String(repeating: "One more line.\n", count: 48))
+        let library = MacLibrary(directory: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let editor = ScriptEditorModel(document: document, library: library)
+        let delegate = ManuscriptEditor.Coordinator(editor: editor)
+        var mode = ManuscriptHeaderMode.expanded
+        delegate.headerMode = Binding(get: { mode }, set: { mode = $0 })
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 300))
+        let view = ManuscriptTextView()
+        scroll.documentView = view
+        view.refresh(document)
+        view.sizeToFit()
+        let selection = NSRange(location: 24, length: 3)
+        view.setSelectedRange(selection)
+        let start = Notification(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        let move = Notification(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 100))
+        delegate.beginScroll(start)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 104))
+        delegate.didScroll(move)
+        #expect(mode == .expanded)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 152))
+        delegate.didScroll(move)
+        #expect(mode == .scrolling)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 118))
+        delegate.didScroll(move)
+        #expect(mode == .expanded)
+        #expect(view.selectedRange() == selection)
+        #expect(view.string == document.text)
+    }
+
+    private func hostedEditor(text: String, library: MacLibrary? = nil) throws -> (NSWindow, NSView, ManuscriptTextView, NSScrollView, ManuscriptEditor.Coordinator) {
+        let model = MacAppModel()
+        let editor = ScriptEditorModel(document: ScriptDocument(title: "团队季度汇报", text: text), library: library ?? model.library)
+        model.library.editor = editor
+        model.route = .editor
+        let host = NSHostingView(rootView: EditorPane(editor: editor, model: model, selection: .constant(nil)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func manuscript(in view: NSView) -> ManuscriptTextView? {
+            if let editor = view as? ManuscriptTextView { return editor }
+            for child in view.subviews {
+                if let editor = manuscript(in: child) { return editor }
+            }
+            return nil
+        }
+        do {
+            let view = try #require(manuscript(in: host))
+            let scroll = try #require(view.enclosingScrollView)
+            let delegate = try #require(view.delegate as? ManuscriptEditor.Coordinator)
+            return (window, host, view, scroll, delegate)
+        } catch {
+            window.close()
+            throw error
+        }
+    }
+
+    @Test(arguments: [NSScroller.Style.legacy, .overlay])
+    func editorChromeKeepsViewportScrollerAndTextGeometryFixed(style: NSScroller.Style) async throws {
+        let text = String(repeating: QuickScript.sample(localization: "zh-Hans").text + "\n", count: 12)
+        let (window, host, view, scroll, delegate) = try hostedEditor(text: text)
+        defer { window.close() }
+        scroll.scrollerStyle = style
+        try await Task.sleep(for: .milliseconds(150))
+        host.layoutSubtreeIfNeeded()
+        view.layoutManager?.ensureLayout(for: try #require(view.textContainer))
+        view.sizeToFit()
+        let scroller = try #require(scroll.verticalScroller)
+        let viewport = scroll.convert(scroll.bounds, to: host)
+        let track = scroller.convert(scroller.bounds, to: host)
+        let knob = scroller.knobProportion
+        let margin = scroll.contentView.contentInsets.top
+        #expect(viewport.minY == 48)
+        #expect(margin > 70)
+        #expect(scroll.contentView.bounds.minY == -margin)
+        let length = view.bounds.height - scroll.contentSize.height
+        try #require(length > 300)
+        let selection = NSRange(location: 88, length: 2)
+        view.setSelectedRange(selection)
+
+        delegate.beginScroll(Notification(name: NSScrollView.willStartLiveScrollNotification, object: scroll))
+        for (y, compact) in [(173.0, true), (110.0, false)] {
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+            let offset = scroll.documentVisibleRect.origin
+            delegate.didScroll(Notification(name: NSScrollView.didLiveScrollNotification, object: scroll))
+            #expect(delegate.headerMode.wrappedValue == (compact ? .scrolling : .expanded))
+            try await Task.sleep(for: .milliseconds(320))
+            host.layoutSubtreeIfNeeded()
+            let point = scroll.convert(NSPoint(x: 84, y: 42), to: host.superview)
+            #expect((host.hitTest(point) === view) == compact)
+            #expect(view.headerIsCompact == compact)
+            #expect(scroll.contentView.contentInsets.top == margin)
+            #expect(scroller.knobProportion == knob)
+            #expect(scroll.convert(scroll.bounds, to: host) == viewport)
+            #expect(scroller.convert(scroller.bounds, to: host) == track)
+            #expect(view.bounds.height - scroll.contentSize.height == length)
+            #expect(scroll.documentVisibleRect.origin == offset)
+            #expect(view.selectedRange() == selection)
+        }
+        let caret = NSRect(x: 32, y: scroll.documentVisibleRect.maxY - 24, width: 1, height: 20)
+        _ = view.scrollToVisible(caret)
+        #expect(scroll.documentVisibleRect.maxY >= caret.maxY + ManuscriptTextView.edgeInset - 1)
+        #expect(delegate.headerMode.wrappedValue == .expanded)
+
+        // Place a selection in the usable strip and explicitly open the tools.
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 173))
+        delegate.didScroll(Notification(name: NSScrollView.didLiveScrollNotification, object: scroll))
+        try await Task.sleep(for: .milliseconds(320))
+        try #require(view.headerIsCompact)
+        let index = view.characterIndexForInsertion(at: NSPoint(x: 34, y: 213))
+        let selected = NSRange(location: index, length: 1)
+        view.setSelectedRange(selected)
+        let rect = view.firstRect(forCharacterRange: selected, actualRange: nil)
+        let top = view.convert(window.convertFromScreen(rect), from: nil).minY
+        try #require((0..<margin).contains(top - scroll.contentView.bounds.minY))
+        delegate.headerMode.wrappedValue = .manuallyExpanded
+        try await Task.sleep(for: .milliseconds(320))
+        #expect(top - scroll.contentView.bounds.minY >= margin)
+        #expect(view.selectedRange() == selected)
+    }
+
+    @Test func editingShortScriptMovesFirstLineWithHeaderAndRestoresIt() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = MacLibrary(directory: directory)
+        await library.load(selectFirstDocument: false)
+        let shortText = "大家好，今天汇报本季度的团队进展。\n本季度收入增长18%，交付周期缩短到12天。\n接下来，我们继续夯实基础，完善 roadmap。"
+        let (window, host, view, scroll, delegate) = try hostedEditor(text: shortText, library: library)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(150))
+        host.layoutSubtreeIfNeeded()
+        let viewport = scroll.convert(scroll.bounds, to: host)
+        let margin = scroll.contentView.contentInsets.top
+        let firstLine = view.convert(view.textContainerOrigin, to: host)
+        // A borderless, offscreen test window doesn't receive a regular display
+        // pass. Drive it until the native clip reaches the requested inset.
+        func waitForInset(_ expected: CGFloat) async throws {
+            let deadline = ContinuousClock.now + .seconds(1)
+            repeat {
+                try await Task.sleep(for: .milliseconds(16))
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+            } while scroll.contentView.contentInsets.top != expected && ContinuousClock.now < deadline
+            let actual = scroll.contentView.contentInsets.top
+            try #require(actual == expected)
+        }
+        try #require(window.makeFirstResponder(view))
+        view.insertText("下一步，优先改善交付。", replacementRange: NSRange(location: shortText.utf16.count, length: 0))
+        let selected = view.selectedRange()
+        try await waitForInset(0)
+        #expect(delegate.headerMode.wrappedValue == .editing)
+        #expect(window.firstResponder === view)
+        #expect(view.selectedRange() == selected)
+        #expect(firstLine.y - view.convert(view.textContainerOrigin, to: host).y == margin)
+        #expect(scroll.convert(scroll.bounds, to: host) == viewport)
+        delegate.headerMode.wrappedValue = .manuallyExpanded
+        try await waitForInset(margin)
+        #expect(await delegate.editor.flush())
+        #expect(view.convert(view.textContainerOrigin, to: host) == firstLine)
+        #expect(scroll.convert(scroll.bounds, to: host) == viewport)
+        #expect(view.selectedRange() == selected)
+        #expect(!view.headerIsCompact)
+    }
+
     @Test func alignmentRestoresAndUnknownValuesDefaultLeft() throws {
         let name = "OraloAlignmentTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -78,7 +332,7 @@ import OraloCore
             let color = HighlightColor(rgb: 0x16794F).nsColor
             var positions: [CGFloat] = [], focusOffsets: [CGFloat] = []
             for alignment in ManuscriptAlignment.allCases {
-                view.update(session: session, fontSize: 28, floating: floating, dark: false, highlightColor: color, alignment: alignment.native)
+                view.update(.init(session: session), fontSize: 28, floating: floating, dark: false, highlightColor: color, alignment: alignment.native)
                 view.fit(viewport: scroll.contentSize)
                 let ruby = try #require(view.layoutManager as? PronunciationLayoutManager)
                 let container = try #require(view.textContainer)

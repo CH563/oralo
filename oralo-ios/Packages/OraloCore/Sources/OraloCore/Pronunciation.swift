@@ -13,12 +13,59 @@ public struct TextSpan: Codable, Equatable, Sendable {
 }
 
 public struct Pronunciation: Codable, Equatable, Identifiable, Sendable {
-    public enum Kind: String, Codable, Sendable { case pinyin, ipa }
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        case pinyin, ipa, japanese, korean
+
+        public var language: ScriptLanguage {
+            switch self {
+            case .pinyin: .chinese
+            case .ipa: .english
+            case .japanese: .japanese
+            case .korean: .korean
+            }
+        }
+
+        /// Kana and Hangul identify the word even in a multilingual manuscript.
+        /// Han alone is ambiguous, so use the manuscript language, never the UI.
+        public static func suggested(for term: String, language: ScriptLanguage?) -> Self {
+            let scalars = term.precomposedStringWithCanonicalMapping.unicodeScalars
+            if scalars.contains(where: {
+                (0xAC00...0xD7A3).contains($0.value) || (0x1100...0x11FF).contains($0.value)
+                    || (0x3130...0x318F).contains($0.value)
+            }) { return .korean }
+            if scalars.contains(where: {
+                (0x3041...0x30FA).contains($0.value) || (0x31F0...0x31FF).contains($0.value)
+                    || (0xFF66...0xFF9F).contains($0.value)
+            }) { return .japanese }
+            if scalars.contains(where: { SpeechText.isHan($0) || (0x31350...0x323AF).contains($0.value) }) {
+                switch language {
+                case .japanese: return .japanese
+                case .korean: return .korean
+                default: return .pinyin
+                }
+            }
+            return .ipa
+        }
+    }
     public let id: UUID
     public var span: TextSpan?
     public var term: String
     public var reading: String
-    public var kind: Kind
+    // Version 1 clients reject the entire library for an unknown "kind".
+    // Retain their character-based layout for kana and romanization, and add
+    // the precise notation in a separate field that those clients ignore.
+    private enum CodingKeys: String, CodingKey {
+        case id, span, term, reading, legacyKind = "kind", notation, referenceReading, source, showInPresentation, context
+    }
+    private var legacyKind: Kind = .ipa
+    private var notation: String?
+    public var kind: Kind {
+        get { notation.flatMap(Kind.init(rawValue:)) ?? legacyKind }
+        set {
+            legacyKind = newValue == .pinyin ? .pinyin : .ipa
+            notation = newValue == legacyKind ? nil : newValue.rawValue
+        }
+    }
     public var referenceReading: String?
     public var source: String
     public var showInPresentation: Bool
@@ -29,9 +76,10 @@ public struct Pronunciation: Codable, Equatable, Identifiable, Sendable {
     public init(id: UUID = UUID(), span: TextSpan, term: String, reading: String, kind: Kind,
                 referenceReading: String? = nil, source: String = "manual", showInPresentation: Bool = true,
                 context: String = "") {
-        self.id = id; self.span = span; self.term = term; self.reading = reading; self.kind = kind
+        self.id = id; self.span = span; self.term = term; self.reading = reading
         self.referenceReading = referenceReading; self.source = source
         self.showInPresentation = showInPresentation; self.context = context
+        self.kind = kind
     }
 
     public func isAnchored(in text: String) -> Bool {
@@ -111,8 +159,12 @@ public extension ScriptDocument {
     }
 
     func presentationPronunciations() -> [UUID: [Pronunciation]] {
+        presentationPronunciations(in: segmentSpans())
+    }
+
+    internal func presentationPronunciations(in spans: [(UUID, NSRange)]) -> [UUID: [Pronunciation]] {
         var result: [UUID: [Pronunciation]] = [:]
-        for (id, cueRange) in segmentSpans() {
+        for (id, cueRange) in spans {
             for reading in pronunciations where reading.showInPresentation && reading.isAnchored(in: text) {
                 guard let span = reading.span, NSIntersectionRange(cueRange, span.nsRange) == span.nsRange else { continue }
                 var local = reading

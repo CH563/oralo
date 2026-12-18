@@ -4,7 +4,7 @@ import UIKit
 
 nonisolated enum SessionCopy {
     @MainActor static func reason(_ event: RehearsalEvent) -> String {
-        func t(_ zh: String, _ en: String) -> String { AppCopy.bilingual(zh, en) }
+        func t(_ zh: String, _ en: String.LocalizationValue) -> String { AppCopy.bilingual(zh, en) }
         switch event.kind {
         case .silence: return t("停顿约 \(Int(event.duration.rounded())) 秒", "Quiet for about \(Int(event.duration.rounded())) seconds")
         case .reread: return t("重读了这句", "Repeated this passage")
@@ -83,7 +83,7 @@ struct RehearsalReviewView: View {
     let done: () -> Void
     @State private var selectedID: UUID?
     @Environment(\.dynamicTypeSize) private var typeSize
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
     private var events: [RehearsalEvent] { record.events.filter(\.isReviewable).sorted { $0.activeOffset < $1.activeOffset } }
     private var selectedEvent: RehearsalEvent? { events.first(where: { $0.id == selectedID }) ?? events.first }
     private var saved: Bool { recorder?.saved ?? true }
@@ -209,7 +209,7 @@ struct ReviewPassageView: View {
     let edit: (UUID?, RehearsalSnapshot) -> Void
     var checkPronunciation: ((UUID, RehearsalSnapshot, UUID) -> Void)? = nil
     var record: RehearsalRecord? = nil
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
     private var target: TextSpan? { snapshot.editRange(cueID: event.cueID, in: current) }
     var body: some View {
         ScrollView {
@@ -313,7 +313,7 @@ private struct ReviewContextText: UIViewRepresentable {
 private struct OriginalDraftView: View {
     let snapshot: RehearsalSnapshot
     let cueID: UUID
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let text = snapshot.document.originalText {
@@ -357,7 +357,7 @@ struct RehearsalHistoryView: View {
     @State private var kind = RehearsalRecord.Kind.rehearsal
     @State private var deleting: RehearsalRecord?
     @Environment(\.dismiss) private var dismiss
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
     private var records: [RehearsalRecord] { store.records.filter { $0.scriptID == current.id && $0.kind == kind } }
     var body: some View {
         NavigationStack {

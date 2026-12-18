@@ -5,6 +5,7 @@ public struct FollowEngine: Sendable {
     public private(set) var session: FollowSession
     public private(set) var lastMatch: CueMatcher.Match?
     public private(set) var reading: ReadingProgress
+    private let localeID: String
     private let matcher: CueMatcher
     private var candidateIndex: Int?
     private var distinctEvidence = 0
@@ -13,11 +14,12 @@ public struct FollowEngine: Sendable {
     private var candidateEnd = 0
     private var lastSequence: UInt64?
 
-    public init(cues: [ScriptCue]) throws {
+    public init(cues: [ScriptCue], localeID: String = "zh-CN") throws {
+        self.localeID = localeID
         self.cues = cues
         session = try FollowSession(cueIDs: cues.map(\.id), maximumForwardStep: 3)
-        matcher = CueMatcher(cues: cues)
-        reading = ReadingProgress(text: cues[0].text)
+        matcher = CueMatcher(cues: cues, localeID: localeID)
+        reading = ReadingProgress(text: cues[0].text, localeID: localeID)
     }
 
     public mutating func resume() { session.resume(); clearEvidence(); reading.suspendPrediction() }
@@ -26,7 +28,7 @@ public struct FollowEngine: Sendable {
     public mutating func selectCue(_ id: UUID) {
         if session.selectCue(id) {
             clearEvidence()
-            reading = ReadingProgress(text: cues[session.currentIndex].text)
+            reading = ReadingProgress(text: cues[session.currentIndex].text, localeID: localeID)
         }
     }
 
@@ -45,7 +47,7 @@ public struct FollowEngine: Sendable {
               session.mode == .following || session.mode == .holding,
               lastSequence.map({ sequence > $0 }) ?? true else { return }
         lastSequence = sequence
-        let tokens = CueMatcher.heardTokens(text)
+        let tokens = CueMatcher.heardTokens(text, localeID: localeID)
         guard tokens != lastTokens || isFinal else { return }
         let match = matcher.match(text, currentIndex: session.currentIndex,
                                   currentTokenEnd: reading.confirmedTokenCount,
@@ -76,7 +78,7 @@ public struct FollowEngine: Sendable {
         let applied = session.apply(evidence, contextToken: token, sequence: sequence)
         if confirmed && applied {
             if previousIndex != session.currentIndex {
-                reading = ReadingProgress(text: cues[session.currentIndex].text, initialRate: reading.tokensPerSecond)
+                reading = ReadingProgress(text: cues[session.currentIndex].text, localeID: localeID, initialRate: reading.tokensPerSecond)
                 anchorTokens = tokens
             }
             reading.observe(tokenEnd: match.tokenEnd, at: observedAt)

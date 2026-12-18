@@ -2,7 +2,7 @@
 
 [简体中文](#简体中文) · [Website](https://oralo.fun) · [MIT license](../LICENSE)
 
-Native macOS preparation, presentation and floating prompting. This is a local development build, separate from the validated iOS build 14. Minimum deployment target: macOS 15; on-device speech availability depends on hardware, language and installed system models. Candidate **0.1.0 (12)** combines the three parity stages and awaits [manual acceptance](MANUAL-ACCEPTANCE.md). This round ran build checks only, with no automated tests. See [historical validation](VALIDATION.md).
+[Oralo Preview 1.1.0 (34)](https://github.com/CH563/oralo/releases/tag/macos-v1.1.0-beta.34) runs on macOS 15 or later. It supports on-device speech following, read aloud and floating prompts. Language model availability depends on the Mac. See the [manual checklist](MANUAL-ACCEPTANCE.md) and [historical validation](VALIDATION.md).
 
 ## Build and run
 
@@ -15,7 +15,7 @@ xcodebuild -project OraloMac.xcodeproj -scheme OraloMac \
 open DerivedData/Build/Products/Debug/Oralo.app
 ```
 
-The bundle identifier `com.ch563.oralo.mac.dev` is for local validation. Opt-in [distribution archive configuration](DISTRIBUTION.md) is prepared. Distribution signing, universal purchase and App Store submission remain separate owner decisions.
+Local builds and the GitHub DMG use `com.ch563.oralo.mac.dev` and a shared local preview library. The [App Store configuration](DISTRIBUTION.md) uses a separate sandbox with optional iCloud sync.
 
 For a drag-to-install package for other Macs, see [Preview DMG](DISTRIBUTION.md#preview-dmg). The current test package is universal and unnotarized; first-launch guidance is documented with the packaging instructions.
 
@@ -27,7 +27,7 @@ For a drag-to-install package for other Macs, see [Preview DMG](DISTRIBUTION.md#
 - Native macOS toolbar controls, menu commands and shortcuts (⌘N, ⌘O, ⌘F, ⌘S, ⇧⌘L). Settings live in **Oralo → Settings…** (⌘,). macOS 26+ uses system Liquid Glass; macOS 15 keeps native fallback controls.
 - New script, TXT/MD import, language-matched sample, editing, autosave, explicit save and document undo.
 - The preparation bar starts with a compact speech-language menu, followed by native left/center/right alignment controls. Whole-script alignment is a local reading preference shared by preparation, presentation and floating windows, and is restored on relaunch. It does not insert spaces or change manuscript text or pronunciation anchors.
-- Selected-word pinyin / IPA lookup, manual correction, system pronunciation playback, persistent occurrence anchors and ruby text above the original words.
+- Preview readings above the original words in Chinese, English, Japanese and Korean. Listen to a whole script with highlighting in the presentation window without microphone access.
 - A native reader with word/character highlighting, upper reading focus, pause/resume, sentence navigation, off-script hold and recovery, mirror, full screen and appearance preferences. Neutral glass controls float over the script; narrower windows use symbols, with accessible labels and tooltips. Controls remain available while paused, adjusting settings or using VoiceOver.
 - A nonactivating floating panel with a direct near-camera button, draggable status header, corner resize, a native three-size segmented picker and live dimensions. Text size and 0–80% background transparency update immediately; only the background fades. Position is saved and recovered after display changes.
 - Floating appearance includes 0–24 pt of extra line spacing, five light/dark-aware highlight presets and a custom opaque sRGB color through the system color palette. The custom swatch reflects the picked color. Both presentation and floating settings offer size, spacing, color, appearance and mirror shortcuts; the readers keep separate font/spacing preferences and share their palette. Changes apply immediately and persist locally.
@@ -47,11 +47,11 @@ The Mac uses the system's current audio input. Change it in System Settings; an 
 
 ## Architecture and privacy
 
-`OraloCore` is referenced in place from `../oralo-ios/Packages/OraloCore`; the iOS target and core sources are unchanged. `FollowEngine`, `ReadingCursor`, transcript windowing, pronunciation anchors and the library's deletion-safe persistence are reused.
+Both apps use `OraloCore` and `OraloServices` from `../oralo-ios/Packages/OraloCore` for matching, storage, reading hints, read aloud and optional CloudKit sync.
 
-The Mac speech adapters preserve build 14's fast partial results, bounded delay compensation, evidence-based recovery and 50 ms display updates. They use macOS `AVAudioEngine`, without iOS `AVAudioSession`. On macOS 26+, `SpeechAnalyzer` is used; the explicit compatibility mode uses `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true`. Unsupported on-device recognition stays paused and offers manual selection instead of silently using server recognition.
+The Mac speech adapters preserve fast partial results, bounded delay compensation, evidence-based recovery and 50 ms display updates. They use macOS `AVAudioEngine`, without iOS `AVAudioSession`. On macOS 26+, `SpeechAnalyzer` is used; the explicit compatibility mode uses `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true`. Unsupported on-device recognition stays paused and offers manual selection instead of silently using server recognition.
 
-Scripts, readings, session records and revision snapshots stay in the app's local Application Support directory. Raw audio and full transcripts are not saved. Downloading an Apple speech model requires the user's explicit action in the app. Pronunciation dictionary license notices are bundled in Resources. Playback speaks the original word using a system voice; it does not claim to synthesize arbitrary custom IPA.
+In the GitHub preview, scripts, readings, session records and snapshots stay on this Mac. Speech models and voices may need downloads. The app does not save audio or full transcripts. Playback speaks the original text using a system voice. See the [privacy notes](../docs/PRIVACY.md).
 
 The floating panel uses public AppKit `NSPanel` APIs and background-only alpha. The custom swatch opens Apple’s `NSColorPanel`, created with the nonactivating style from initialization; this avoids the default color-well popover bringing Oralo to the foreground when a swatch is selected. No camera, screen recording or Accessibility permission is requested by Oralo for prompting. Whole-screen sharing can include the prompt. Floating over every third-party full-screen configuration is not guaranteed solely by an API flag and needs software/device validation.
 
@@ -66,7 +66,7 @@ xcodebuild -project OraloMac.xcodeproj -scheme OraloMac \
 swift test --package-path ../oralo-ios/Packages/OraloCore
 ```
 
-Unit tests cover camera geometry / external-display recovery, import and native text / IME input, long-document layout, pronunciation edit-save-reopen, deletion without backup resurrection, build 14 recovery and rejection of stale recognition callbacks. UI tests use isolated libraries and a debug-only silent mode; they do not measure real recognition latency or a remote participant's audio. The separate hardware test is opt-in via `TEST_RUNNER_ORALO_VALIDATE_LIVE_AUDIO=1`; it opens Tencent Meeting without creating or joining a meeting.
+Unit tests cover camera geometry / external-display recovery, import and native text / IME input, long-document layout, pronunciation edit-save-reopen, deletion without backup resurrection, off-script recovery and rejection of stale recognition callbacks. UI tests use isolated libraries and a debug-only silent mode; they do not measure real recognition latency or a remote participant's audio. The separate hardware test is opt-in via `TEST_RUNNER_ORALO_VALIDATE_LIVE_AUDIO=1`; it opens Tencent Meeting without creating or joining a meeting.
 
 The opt-in hardware suite additionally runs 180 seconds of real on-device capture followed by a 15-second restart. It checks incoming audio buffers and capture state, retaining only counters. Use a quiet, non-sensitive test environment. The foreground-control UI test clicks observed screen coordinates through the meeting's menu-bar coordinate space; it does not activate Oralo before clicking its controls.
 
@@ -76,7 +76,7 @@ Brand assets use the approved iOS icon. Regenerate the Mac `.icns` packaging and
 
 ## 简体中文
 
-当前候选版 **0.1.0 (12)** 已合并三个阶段：准备检查与排练复盘、备稿与阅读工具、设置与本机数据管理。按用户要求本轮只做构建与本地签名检查，没有运行自动测试；请按 [人工验收清单](MANUAL-ACCEPTANCE.md) 试用。原生 Mac 基础流程与 iOS build 14 的共享跟随内核继续保留。
+[Mac 预览版 1.1.0（34）](https://github.com/CH563/oralo/releases/tag/macos-v1.1.0-beta.34) 支持中、英、日、韩语音跟随、读音预览和演讲面板朗读。GitHub 预览版与本地构建共用稿库，独立于商店版，不含 iCloud 权限。请先退出旧预览版并备份重要稿件，再安装 Oralo Preview.app。
 
 - 右上角「讲稿工具」可排练、查看本稿记录、管理全部注音、分句排版、看初稿和导出正文。
 - 复盘区分排练与正式演讲；支持回到原句编辑、人工读音检查和再次排练。旧句改动时不猜测定位。
@@ -97,5 +97,3 @@ Brand assets use the approved iOS icon. Regenerate the Mac `.icns` packaging and
 - 调整大小或切换演讲 / 悬浮时沿用同一个会话；退出演讲会停止麦克风。
 - 注音不会混入正文识别。文本编辑保留未受影响的词语范围，覆盖到注音原词的修改会将它标记为需核对。
 - 共享整个屏幕时可能包含提词窗，建议根据会议软件实际预览选择共享目标窗口。
-
-本阶段不包含完整排练复盘、Mac/iPhone 自动同步或内置录制。不修改 iOS build 14，不自动提交审核、commit 或 push。

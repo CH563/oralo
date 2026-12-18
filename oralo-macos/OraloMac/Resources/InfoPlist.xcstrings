@@ -20,6 +20,18 @@
             "state": "translated",
             "value": "Oralo 使用麥克風在這台 Mac 上跟隨講稿，不儲存錄音。"
           }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oralo はマイクを使い、話す内容に合わせて原稿に追従します。音声はデバイス内で処理し、保存しません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oralo는 마이크를 사용하여 말하는 내용에 맞춰 원고를 따라갑니다. 오디오는 기기 내에서 처리되며 저장되지 않습니다."
+          }
         }
       }
     },
@@ -41,6 +53,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Oralo 使用裝置端語音辨識定位原稿，不將音訊傳送到辨識伺服器。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oralo はデバイス上の音声認識で原稿の読む位置を見つけます。音声を認識サーバーへ送信しません。認識を使わず手動でも操作できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oralo는 기기 내 음성 인식으로 원고에서 읽을 위치를 찾습니다. 오디오를 인식 서버로 전송하지 않습니다. 음성 인식 없이 수동으로 사용할 수도 있습니다."
           }
         }
       }

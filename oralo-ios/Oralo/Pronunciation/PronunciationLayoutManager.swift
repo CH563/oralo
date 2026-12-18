@@ -82,7 +82,7 @@ nonisolated final class PronunciationLayoutManager: NSLayoutManager, NSLayoutMan
     func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
         for reading in overlapping(NSRange(location: charIndex, length: 1)) {
             guard let span = reading.span, charIndex > span.location, charIndex < NSMaxRange(span.nsRange),
-                  let textStorage else { continue }
+                  let textStorage, NSMaxRange(span.nsRange) <= textStorage.length else { continue }
             let width = textStorage.attributedSubstring(from: span.nsRange).size().width
             if width <= availableWidth { return false }
         }

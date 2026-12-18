@@ -1,9 +1,11 @@
 import AppKit
 import Observation
 import OraloCore
+import OraloServices
 
 @MainActor @Observable
 final class MacLibrary {
+    let cloud: ScriptCloudSync
     let repository: ScriptLibraryRepository
     let rehearsals: RehearsalStore
     let removal: LocalDataRemoval
@@ -22,8 +24,24 @@ final class MacLibrary {
         repository = ScriptLibraryRepository(directory: directory)
         rehearsals = RehearsalStore(directory: directory.appending(path: "Rehearsals", directoryHint: .isDirectory))
         removal = LocalDataRemoval(directory: directory, scripts: repository, rehearsals: rehearsals.repository)
+        var cloudIdentifier = Bundle.main.object(forInfoDictionaryKey: "OraloCloudContainerIdentifier") as? String
+        #if targetEnvironment(simulator)
+        cloudIdentifier = nil // Unsigned simulator builds do not validate CloudKit transport.
+        #endif
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-library=") }) { cloudIdentifier = nil }
+        #endif
+        cloud = ScriptCloudSync(repository: repository,
+            containerIdentifier: cloudIdentifier,
+            assetDirectory: directory.appending(path: "CloudAssets", directoryHint: .isDirectory))
+        cloud.prepareToSync = { [weak self] in
+            guard let self, self.loaded, !self.working else { return false }
+            return await self.editor?.flush() != false
+        }
+        cloud.didMerge = { [weak self] _ in try await self?.receiveCloudChanges() }
+
     }
-    func load() async {
+    func load(selectFirstDocument: Bool = true) async {
         if loaded && !rehearsals.activeSessions.isEmpty { return }
         guard !working else { return }
         working = true
@@ -44,9 +62,22 @@ final class MacLibrary {
             loaded = true; error = nil
             recoveryNotice = nil
             if result.recoveredFromBackup { recoveryNotice = MacCopy.text("已恢复最近可读的副本，请检查最新修改。", "Recovered the last readable backup. Check your latest edits.") }
-            if editor == nil, let first = documents.first { editor = ScriptEditorModel(document: first, library: self) }
+            if selectFirstDocument, editor == nil, let first = documents.first { editor = ScriptEditorModel(document: first, library: self) }
+            Task { await cloud.restore() }
         } catch { self.error = MacCopy.error(error) }
     }
+
+    private func receiveCloudChanges() async throws {
+        // Preserve typing that arrived while a fetch was in flight.
+        guard await editor?.flush() != false else { throw LocalDataError.staleWriter }
+        documents = try await repository.load().documents.sorted { $0.updatedAt > $1.updatedAt }
+        if let editor {
+            if let latest = documents.first(where: { $0.id == editor.document.id }) { editor.receive(latest) }
+            else if !editor.dirty, !editor.saving { self.editor = nil }
+        }
+        await rehearsals.reconcileCloudLibrary(liveScriptIDs: Set(documents.map(\.id)))
+    }
+
     func accept(_ document: ScriptDocument, validity expected: UUID? = nil) {
         guard expected == nil || expected == validity else { return }
         documents.removeAll { $0.id == document.id }
@@ -86,13 +117,23 @@ final class MacLibrary {
         guard let editor else { return }
         await remove(.script(editor.document.id))
     }
-    func remove(_ operation: LocalDataRemoval.Operation) async {
-        guard !working, !rehearsals.working, rehearsals.activeSessions.isEmpty else { return }
+    @discardableResult
+    func remove(_ operation: LocalDataRemoval.Operation, willRemove: () -> Void = {}) async -> Bool {
+        guard !working, !rehearsals.working, rehearsals.activeSessions.isEmpty else { return false }
         working = true
-        guard await editor?.flush() != false else { working = false; return }
+        guard await editor?.flush() != false else { working = false; return false }
+        let resumeSync = operation != .all && cloud.isEnabled
+        await cloud.disable()
+        guard !cloud.isEnabled else {
+            working = false
+            if case .failed(let message) = cloud.status { error = MacCopy.text(message) }
+            return false
+        }
         let selectedID = editor?.document.id
         let revision: Int?
         if case .script(let id) = operation { revision = documents.first(where: { $0.id == id })?.revision } else { revision = nil }
+        // Leave the editor before invalidating it, with no intervening suspension.
+        willRemove()
         validity = UUID(); editor = nil
         do {
             try await removal.prepare(operation, revision: revision)
@@ -104,9 +145,12 @@ final class MacLibrary {
         }
         working = false
         if !removalBlocked {
-            await load()
-            if let selectedID, let selected = documents.first(where: { $0.id == selectedID }) { await select(selected) }
+            // Deleting a script must never briefly open a different manuscript.
+            await load(selectFirstDocument: false)
+            if operation == .rehearsals, let selectedID, let selected = documents.first(where: { $0.id == selectedID }) { await select(selected) }
+            if resumeSync { await cloud.enable() }
         }
+        return loaded && !removalBlocked
     }
 
 }

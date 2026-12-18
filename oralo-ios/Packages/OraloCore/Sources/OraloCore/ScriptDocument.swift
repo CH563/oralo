@@ -21,7 +21,9 @@ public struct ScriptDocument: Codable, Equatable, Identifiable, Sendable {
     public private(set) var hasCustomLayout = false
     public private(set) var layoutNeedsReview = false
     public internal(set) var pronunciations: [Pronunciation] = []
+    public internal(set) var conflict: ScriptConflict?
     public var localeID: String
+    public var language: ScriptLanguage? { ScriptLanguage(localeID: localeID) }
     public internal(set) var revision: Int
     public let createdAt: Date
     public internal(set) var updatedAt: Date
@@ -190,8 +192,26 @@ public struct ScriptDocument: Codable, Equatable, Identifiable, Sendable {
 
     /// Editing state may advance while a disk save is in flight; only adopt its metadata.
     public mutating func adoptSaveMetadata(from saved: ScriptDocument) {
+        if id != saved.id, let conflict = saved.conflict {
+            self = conflictCopy(id: saved.id, sourceID: conflict.sourceID, reason: conflict.reason)
+        }
         revision = saved.revision; updatedAt = saved.updatedAt
         if let original = saved.originalText { originalText = original }
+    }
+
+    /// A conflict preserves the complete manuscript and all occurrence identities.
+    /// Its deterministic ID lets interrupted/repeated downloads reuse the same copy.
+    func conflictCopy(id: UUID, sourceID: UUID, reason: ScriptConflict.Reason) -> ScriptDocument {
+        var copy = ScriptDocument(id: id, title: title, text: text, localeID: localeID, now: createdAt)
+        copy.originalText = originalText
+        copy.segments = segments
+        copy.hasCustomLayout = hasCustomLayout
+        copy.layoutNeedsReview = layoutNeedsReview
+        copy.pronunciations = pronunciations
+        copy.updatedAt = updatedAt
+        copy.revision = 1
+        copy.conflict = ScriptConflict(sourceID: sourceID, reason: reason)
+        return copy
     }
 
     private static func parseSegments(_ text: String) -> [ScriptSegment] {
@@ -211,14 +231,19 @@ public struct ScriptDocument: Codable, Equatable, Identifiable, Sendable {
         guard !segments.isEmpty else { throw ScriptLibraryError.emptyScript }
         guard text.count <= 50_000, segments.count <= 500,
               segments.allSatisfy({ $0.text.count <= 400 }) else { throw ScriptLibraryError.speakingLimit }
+        return readingSnapshot(spans: segmentSpans())
+    }
+
+    // Both readers use the same layout. Only a live session needs the speech limits above.
+    func readingSnapshot(spans: [(UUID, NSRange)]) -> ScriptSnapshot {
         return ScriptSnapshot(scriptID: id, revision: revision, title: displayTitle, localeID: localeID,
                               cues: segments.map { ScriptCue(id: $0.id, text: $0.text) },
                               pauseAfter: Set(segments.filter(\.pauseAfter).map(\.id)),
-                              pronunciations: presentationPronunciations())
+                              pronunciations: presentationPronunciations(in: spans))
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, originalText, text, segments, hasCustomLayout, layoutNeedsReview, pronunciations, localeID, revision, createdAt, updatedAt
+        case id, title, originalText, text, segments, hasCustomLayout, layoutNeedsReview, pronunciations, conflict, localeID, revision, createdAt, updatedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -231,6 +256,7 @@ public struct ScriptDocument: Codable, Equatable, Identifiable, Sendable {
         hasCustomLayout = try values.decode(Bool.self, forKey: .hasCustomLayout)
         layoutNeedsReview = try values.decodeIfPresent(Bool.self, forKey: .layoutNeedsReview) ?? false
         pronunciations = try values.decodeIfPresent([Pronunciation].self, forKey: .pronunciations) ?? []
+        conflict = try values.decodeIfPresent(ScriptConflict.self, forKey: .conflict)
         localeID = try values.decode(String.self, forKey: .localeID)
         revision = try values.decode(Int.self, forKey: .revision)
         createdAt = try values.decode(Date.self, forKey: .createdAt)

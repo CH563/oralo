@@ -1,3 +1,4 @@
+import OraloServices
 import AVFoundation
 import Observation
 
@@ -8,7 +9,6 @@ final class PronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var current: ObjectIdentifier?
     @ObservationIgnored private var timeout: Task<Void, Never>?
-    var available: Bool { AVSpeechSynthesisVoice(language: "en-US") != nil }
 
     override init() {
         super.init()
@@ -17,10 +17,11 @@ final class PronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer.usesApplicationAudioSession = false
     }
 
-    func play(_ term: String) {
-        stop(); error = nil
-        guard let voice = AVSpeechSynthesisVoice(language: "en-US") else {
-            error = PronunciationCopy.text("美式语音暂不可用，仍可保存音标。", "US voice unavailable. You can still save the reading.")
+    func play(_ term: String, language: String) {
+        stop()
+        SpeechAudioCoordinator.shared.claim(self) { [weak self] in self?.stop() }
+        guard let voice = AVSpeechSynthesisVoice(language: language) else {
+            error = PronunciationCopy.text("此语言的系统语音不可用，仍可保存注音。", "The system voice is unavailable. You can still save the reading.")
             return
         }
         let utterance = AVSpeechUtterance(string: term)
@@ -39,7 +40,7 @@ final class PronunciationPlayer: NSObject, AVSpeechSynthesizerDelegate {
 
     func stop() {
         timeout?.cancel(); timeout = nil
-        current = nil; playing = false
+        current = nil; playing = false; error = nil
         synthesizer.stopSpeaking(at: .immediate)
     }
 

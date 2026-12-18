@@ -22,8 +22,8 @@ final class MacAppModel {
     var reviewContext: ReviewContext?
     var passageNotice: String?
     var rehearsals: RehearsalStore { library.rehearsals }
-    var canManageData: Bool { library.loaded && !library.working && !library.removalBlocked && !rehearsals.working && startRequest == nil && windows.session == nil && windows.closingTask == nil && rehearsals.activeSessions.isEmpty }
-    var canEraseData: Bool { !library.working && !library.removalBlocked && !rehearsals.working && startRequest == nil && windows.session == nil && windows.closingTask == nil && rehearsals.activeSessions.isEmpty }
+    var canManageData: Bool { library.loaded && !library.working && !library.removalBlocked && !rehearsals.working && startRequest == nil && windows.mode == nil && windows.closingTask == nil && rehearsals.activeSessions.isEmpty }
+    var canEraseData: Bool { !library.working && !library.removalBlocked && !rehearsals.working && startRequest == nil && windows.mode == nil && windows.closingTask == nil && rehearsals.activeSessions.isEmpty }
     struct ReviewContext { let recordID: UUID; let cueID: UUID }
 
     init() {
@@ -65,6 +65,15 @@ final class MacAppModel {
         if sample { await library.createSample() } else { await library.create(localeID: preferences.defaultLocale) }
         if let current = library.editor?.document.id, current != previous { route = .editor; reviewContext = nil; passageNotice = nil }
     }
+    var canReadAloud: Bool {
+        route == .editor && library.editor?.document.segments.isEmpty == false && !library.working
+            && startRequest == nil && windows.session == nil && windows.closingTask == nil
+            && rehearsals.activeSessions.isEmpty
+    }
+    func readAloud() {
+        guard canReadAloud, let editor = library.editor else { return }
+        windows.readAloud(editor.document, selection: editor.selectedRange)
+    }
     func start(floating: Bool = false, rehearsal: Bool = false) async {
         if windows.session != nil { if floating { windows.showFloating() } else { windows.showReader() }; return }
         if let recorder = windows.lastRecorder, recorder.saveError != nil {
@@ -73,16 +82,18 @@ final class MacAppModel {
             error = nil
         }
         guard windows.closingTask == nil, rehearsals.loaded, let editor = library.editor, !library.working else { return }
-        guard await editor.flush(finalizeOriginal: true) else { return }
+        guard await editor.flush(finalizeOriginal: true), windows.session == nil, startRequest == nil,
+              windows.closingTask == nil, rehearsals.activeSessions.isEmpty else { return }
         do {
             _ = try editor.document.snapshot()
+            if windows.preview != nil { windows.finish() }
             startRequest = StartRequest(document: editor.document, floating: floating,
                 kind: rehearsal ? .rehearsal : .presentation,
                 initialMode: floating ? preferences.floatingMode : preferences.startingMode)
         } catch { self.error = MacCopy.error(error) }
     }
     func launch(_ request: StartRequest, mode: PromptMode) async {
-        guard windows.session == nil, windows.closingTask == nil, !library.working,
+        guard windows.mode == nil, windows.closingTask == nil, !library.working,
               let current = library.documents.first(where: { $0.id == request.document.id }),
               current.revision == request.document.revision else { startRequest = nil; return }
         do {
@@ -133,18 +144,26 @@ final class MacAppModel {
             reviewContext = nil; passageNotice = nil
         } else { error = rehearsals.error }
     }
-    func removeData(_ operation: LocalDataRemoval.Operation) async {
-        guard operation == .all ? canEraseData : canManageData else { return }
+    @discardableResult
+    func removeData(_ operation: LocalDataRemoval.Operation) async -> Bool {
+        guard operation == .all ? canEraseData : canManageData else { return false }
         windows.discardFinishedRecorder()
-        await library.remove(operation)
-        if library.loaded { if operation != .rehearsals { route = .library }; search = ""; reviewContext = nil; passageNotice = nil; reviewID = nil; error = nil }
+        let removed = await library.remove(operation) {
+            if operation != .rehearsals { self.route = .library }
+        }
+        if removed {
+            // Keep the current search when removing scripts from filtered results.
+            if operation == .all { search = "" }
+            reviewContext = nil; passageNotice = nil; reviewID = nil; error = nil
+        }
+        return removed
     }
     func exportText() {
         guard let editor = library.editor else { return }
         let document = editor.document
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
-        panel.nameFieldStringValue = document.displayTitle.replacingOccurrences(of: "/", with: "-") + ".txt"
+        panel.nameFieldStringValue = document.localizedTitle.replacingOccurrences(of: "/", with: "-") + ".txt"
         panel.begin { [weak self] result in
             guard result == .OK, let url = panel.url else { return }
             let scoped = url.startAccessingSecurityScopedResource()
@@ -170,6 +189,7 @@ final class MacAppModel {
 }
 
 @main struct OraloMacApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
     @State private var model = MacAppModel()
     var body: some Scene {
@@ -177,6 +197,9 @@ final class MacAppModel {
             WorkspaceView(model: model)
                 .preferredColorScheme(model.preferences.colorScheme)
                 .task { delegate.model = model; await model.library.load() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active, model.library.cloud.isEnabled { Task { await model.library.cloud.refresh() } }
+                }
         }
         .defaultSize(width: 1160, height: 780)
         .windowStyle(.hiddenTitleBar)
@@ -198,13 +221,15 @@ final class MacAppModel {
                     .keyboardShortcut("e", modifiers: [.command, .shift]).disabled(model.route != .editor)
                 Button(MacCopy.text("删除讲稿…", "Delete script…"), role: .destructive) { model.confirmingDeletion = true }
                     .keyboardShortcut(.delete, modifiers: .command)
-                    .disabled(model.route != .editor || model.windows.session != nil)
+                    .disabled(model.route != .editor || !model.canManageData)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button(MacCopy.text("撤销讲稿修改", "Undo script edit")) { model.library.editor?.undo() }.keyboardShortcut("z")
                     .disabled(model.library.editor?.history.isEmpty != false)
             }
             CommandMenu(MacCopy.text("演讲", "Present")) {
+                Button(MacCopy.text("试听讲稿", "Read aloud"), action: model.readAloud)
+                    .disabled(!model.canReadAloud)
                 Button(MacCopy.text("开始演讲", "Start speaking")) { Task { await model.start() } }.keyboardShortcut(.return, modifiers: [.command])
                 Button(MacCopy.text("悬浮提词", "Floating prompt")) {
                     if model.windows.session != nil { model.windows.showFloating() }
@@ -214,7 +239,8 @@ final class MacAppModel {
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                 Button(MacCopy.text("排练与演讲记录", "Rehearsal and presentation history")) { model.showHistory() }
                 Divider()
-                Button(MacCopy.text("结束演讲", "End presentation"), action: model.windows.finish)
+                Button(model.windows.preview == nil ? MacCopy.text("结束演讲", "End presentation") : MacCopy.text("关闭试听", "Close"), action: model.windows.finish)
+                    .disabled(model.windows.mode == nil)
             }
             CommandMenu(MacCopy.text("稿库", "Library")) {
                 Button(MacCopy.text("返回稿库", "Show scripts")) { Task { await model.showLibrary() } }

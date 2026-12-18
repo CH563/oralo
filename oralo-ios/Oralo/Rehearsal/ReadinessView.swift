@@ -15,7 +15,7 @@ struct ReadinessView: View {
     @State private var model = ReadinessModel()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
     private var unavailable: Bool { [.denied, .unavailable, .needsModel].contains(model.state) }
 
     var body: some View {
@@ -77,7 +77,7 @@ struct ReadinessView: View {
                 Image(systemName: "waveform.path").foregroundStyle(OraloStyle.readingAccent)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(t("语音跟随", "Voice following")).font(.headline)
-                    Text((request.document.localeID.hasPrefix("zh") ? t("普通话", "Mandarin") : t("英语", "English")) + " · " + stateText)
+                    Text(speechLanguage + " · " + stateText)
                         .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("readiness-status")
                 }
                 Spacer(minLength: 0)
@@ -97,6 +97,15 @@ struct ReadinessView: View {
                     .accessibilityIdentifier("check-compatibility")
             }
         }.padding(22).background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 22))
+    }
+    private var speechLanguage: String {
+        switch request.document.language {
+        case .chinese: t("普通话", "Mandarin")
+        case .english: t("英语", "English")
+        case .japanese: t("日语", "Japanese")
+        case .korean: t("韩语", "Korean")
+        case nil: request.document.localeID
+        }
     }
     private var stateText: String {
         switch model.state {

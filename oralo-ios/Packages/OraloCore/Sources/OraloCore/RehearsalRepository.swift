@@ -96,8 +96,11 @@ public actor RehearsalRepository {
         try deleteUnreferencedSnapshots(&archive)
     }
     public func delete(scriptID: UUID) throws {
+        try delete(scriptIDs: [scriptID])
+    }
+    public func delete(scriptIDs: Set<UUID>) throws {
         var archive = try load().archive
-        archive.records.removeAll { $0.scriptID == scriptID }
+        archive.records.removeAll { scriptIDs.contains($0.scriptID) }
         try deleteUnreferencedSnapshots(&archive)
     }
     public func removeOrphans(liveScriptIDs: Set<UUID>) throws {

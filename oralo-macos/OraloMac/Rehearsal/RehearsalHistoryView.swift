@@ -31,7 +31,7 @@ struct RehearsalHistoryView: View {
                     List(selection: $selected) {
                         ForEach(records) { record in
                             VStack(alignment: .leading, spacing: 7) {
-                                Text(model.rehearsals.snapshots[record.snapshotID]?.document.displayTitle ?? MacCopy.text("讲稿", "Script")).font(.headline).lineLimit(2)
+                                Text(model.rehearsals.snapshots[record.snapshotID]?.document.localizedTitle ?? MacCopy.text("讲稿", "Script")).font(.headline).lineLimit(2)
                                 Text(record.startedAt, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
                                 Text("\(record.kind == .rehearsal ? MacCopy.text("排练", "Rehearsal") : MacCopy.text("演讲", "Presentation")) · \(MacCopy.duration(record.activeDuration))")
                                     .font(.caption).foregroundStyle(.secondary)
@@ -81,7 +81,7 @@ private struct RehearsalDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(snapshot.document.displayTitle).font(.title.bold()).textSelection(.enabled)
+                    Text(snapshot.document.localizedTitle).font(.title.bold()).textSelection(.enabled)
                     Text(record.startedAt, format: .dateTime.year().month().day().hour().minute()).foregroundStyle(.secondary)
                     if record.status == .unfinished {
                         Label(MacCopy.text("未完成 · 保留了最后一次记录", "Unfinished · last checkpoint saved"), systemImage: "pause.circle").font(.callout)
@@ -213,7 +213,7 @@ struct EditorReviewBanner: View {
                 }
             }
             if let context = model.reviewContext {
-                Text(MacCopy.text("读音由你确认：选中词语添加拼音或音标，也可标记无需添加。", "You decide: select a word to add pinyin or IPA, or mark it as checked."))
+                Text(MacCopy.text("选中词语添加注音，也可选择「不需添加」。", "Select a word to add a reading, or choose “No reading needed”."))
                     .font(.callout).foregroundStyle(.secondary)
                 HStack {
                     Button(MacCopy.text("不需添加", "No reading needed")) { Task { await model.completeReadingReview(.kept) } }

@@ -1,9 +1,12 @@
 import Foundation
 import Observation
 import OraloCore
+import OraloServices
 
 @MainActor @Observable
 final class ScriptLibraryStore {
+    static let shared = ScriptLibraryStore()
+    let cloud: ScriptCloudSync
     let repository: ScriptLibraryRepository
     let rehearsals: RehearsalStore
     let preferences = ReadingPreferencesStore.shared
@@ -19,6 +22,17 @@ final class ScriptLibraryStore {
     private(set) var working = false
     var error: String?
     var recoveryNotice: String?
+    @ObservationIgnored private var editors: [WeakScriptEditor] = []
+    func register(_ editor: ScriptEditorModel) {
+        editors.removeAll { $0.value == nil }
+        editors.append(WeakScriptEditor(editor))
+    }
+    private func flushEditors() async -> Bool {
+        for editor in editors.compactMap(\.value) {
+            guard await editor.flush() else { return false }
+        }
+        return true
+    }
 
     init() {
         var directory = URL.applicationSupportDirectory.appending(path: "Oralo/Library", directoryHint: .isDirectory)
@@ -31,10 +45,27 @@ final class ScriptLibraryStore {
         repository = ScriptLibraryRepository(directory: directory)
         rehearsals = RehearsalStore(directory: directory.appending(path: "Rehearsals", directoryHint: .isDirectory))
         removal = LocalDataRemoval(directory: directory, scripts: repository, rehearsals: rehearsals.repository)
+        var cloudIdentifier = Bundle.main.object(forInfoDictionaryKey: "OraloCloudContainerIdentifier") as? String
+        #if targetEnvironment(simulator)
+        cloudIdentifier = nil // Unsigned simulator builds do not validate CloudKit transport.
+        #endif
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-library=") }) { cloudIdentifier = nil }
+        #endif
+        cloud = ScriptCloudSync(repository: repository,
+            containerIdentifier: cloudIdentifier,
+            assetDirectory: directory.appending(path: "CloudAssets", directoryHint: .isDirectory))
+        cloud.prepareToSync = { [weak self] in
+            guard let self, self.loaded, !self.working else { return false }
+            return await self.flushEditors()
+        }
+        cloud.didMerge = { [weak self] _ in try await self?.receiveCloudChanges() }
+
     }
 
     func load() async {
         guard !loading, !working else { return }
+        if loaded && !rehearsals.activeSessions.isEmpty { return }
         loading = true
         defer { loading = false }
         do {
@@ -48,6 +79,17 @@ final class ScriptLibraryStore {
             let result = try await repository.load()
             documents = result.documents.sorted { $0.updatedAt > $1.updatedAt }
             #if DEBUG
+            let arguments = ProcessInfo.processInfo.arguments
+            if documents.isEmpty, !ReadingPreferencesStore.defaults.bool(forKey: "ui.fixture.seeded"),
+               let sandbox = arguments.first(where: { $0.hasPrefix("--ui-library=") }),
+               UUID(uuidString: String(sandbox.dropFirst("--ui-library=".count))) != nil,
+               arguments.contains("--ui-ja-reading") || arguments.contains("--ui-ko-reading") {
+                let japanese = arguments.contains("--ui-ja-reading")
+                let sample = ScriptDocument(title: "Reading rehearsal",
+                    text: japanese ? "東京\n今日は新しい計画を発表します。" : "서울\n오늘은 새로운 계획을 발표합니다.",
+                    localeID: japanese ? "ja-JP" : "ko-KR")
+                documents = [try await repository.save(sample)]
+            }
             if documents.isEmpty, !ReadingPreferencesStore.defaults.bool(forKey: "ui.fixture.seeded"), ProcessInfo.processInfo.arguments.contains("--ui-pronunciation-fixture"),
                ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-library=") }) {
                 var sample = ScriptDocument(title: "Reading rehearsal", text: "roadmap\n夯实\nmilestone\n本季度收入增长18%，交付周期缩短到12天。\n接下来继续夯实基础，完善 roadmap，明确每个 milestone。\n把计划变成客户看得见的改变。")
@@ -77,7 +119,18 @@ final class ScriptLibraryStore {
             if result.recoveredFromBackup {
                 recoveryNotice = "Recovered the last readable backup. Check your latest edits. The unreadable file has been kept for recovery."
             }
+            Task { await cloud.restore() }
         } catch { self.error = AppCopy.error(error) }
+    }
+
+
+    private func receiveCloudChanges() async throws {
+        guard await flushEditors() else { throw LocalDataError.staleWriter }
+        documents = try await repository.load().documents.sorted { $0.updatedAt > $1.updatedAt }
+        for editor in editors.compactMap(\.value) {
+            if let latest = documents.first(where: { $0.id == editor.document.id }) { editor.receive(latest) }
+        }
+        await rehearsals.reconcileCloudLibrary(liveScriptIDs: Set(documents.map(\.id)))
     }
 
     func accept(_ document: ScriptDocument, validity expected: UUID? = nil) {
@@ -122,6 +175,9 @@ final class ScriptLibraryStore {
     }
     @discardableResult func removeData(_ operation: LocalDataRemoval.Operation, revision: Int? = nil) async -> Bool {
         guard canRemoveData else { return false }
+        let resumeSync = operation != .all && cloud.isEnabled
+        await cloud.disable()
+        guard !cloud.isEnabled else { return false }
         working = true; validity = UUID(); error = nil
         defer { working = false }
         do {
@@ -136,6 +192,7 @@ final class ScriptLibraryStore {
             guard rehearsals.error == nil else { error = rehearsals.error; return false }
             recoveryNotice = nil; loaded = true
             if operation == .all { preferences.clearAll() }
+            if resumeSync { Task { await cloud.enable() } }
             return true
         } catch {
             self.error = AppCopy.error(error)
@@ -177,17 +234,47 @@ final class ScriptEditorModel {
     @ObservationIgnored private var activeSave: Task<Bool, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastTextEdit = Date.distantPast
+    @ObservationIgnored private var composing = false
+    @ObservationIgnored private var deferredRevision: ScriptDocument?
 
     init(document: ScriptDocument, library: ScriptLibraryStore) {
         self.document = document; self.library = library
         writeGeneration = library.generation; libraryValidity = library.validity
+        library.register(self)
+    }
+
+    func receive(_ latest: ScriptDocument) {
+        guard !dirty, !saving, latest.id == document.id, latest.revision != document.revision else { return }
+        if composing { deferredRevision = latest; return }
+        document = latest; history = []; error = nil
+    }
+
+    func compositionChanged(_ active: Bool) {
+        composing = active
+        guard !active, let latest = deferredRevision else { return }
+        deferredRevision = nil
+        // Cancellation shows the incoming text. A confirmed edit is already
+        // dirty and keeps its original revision for savePreservingEdits.
+        receive(latest)
     }
 
     func changeText(_ text: String) {
-        guard text != document.text else { return }
-        let record = Date().timeIntervalSince(lastTextEdit) > 1
-        change(recordUndo: record) { $0.replaceText(text) }
-        lastTextEdit = .now
+        let old = document.text
+        guard text != old else { return }
+        // Reconversion and autocorrection can replace more than the initial
+        // selection. Keep unaffected readings and pauses at grapheme boundaries.
+        var a = old.startIndex, b = text.startIndex
+        while a < old.endIndex, b < text.endIndex, old[a] == text[b] {
+            old.formIndex(after: &a)
+            text.formIndex(after: &b)
+        }
+        var x = old.endIndex, y = text.endIndex
+        while x > a, y > b {
+            let previousX = old.index(before: x), previousY = text.index(before: y)
+            guard old[previousX] == text[previousY] else { break }
+            x = previousX; y = previousY
+        }
+        editText(NSRange(a..<x, in: old), replacement: String(text[b..<y]))
     }
 
     func editText(_ range: NSRange, replacement: String) {
@@ -269,7 +356,7 @@ final class ScriptEditorModel {
         while dirty {
             let snapshot = document, savedGeneration = generation
             do {
-                let saved = try await library.repository.save(snapshot, generation: writeGeneration)
+                let saved = try await library.repository.savePreservingEdits(snapshot, generation: writeGeneration)
                 library.accept(saved, validity: libraryValidity)
                 if generation == savedGeneration { document = saved; dirty = false }
                 else { document.adoptSaveMetadata(from: saved) }
@@ -281,4 +368,10 @@ final class ScriptEditorModel {
         }
         return true
     }
+}
+
+
+@MainActor private final class WeakScriptEditor {
+    weak var value: ScriptEditorModel?
+    init(_ value: ScriptEditorModel) { self.value = value }
 }

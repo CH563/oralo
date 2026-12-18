@@ -1,3 +1,4 @@
+import OraloCore
 import SwiftUI
 
 struct ScriptSetupView: View {
@@ -15,6 +16,8 @@ struct ScriptSetupView: View {
                     Picker("Language", selection: $localeID) {
                         Text("Mandarin").tag("zh-CN")
                         Text("English (US)").tag("en-US")
+                            Text("日本語").tag("ja-JP")
+                            Text("한국어").tag("ko-KR")
                     }
                     Picker("Engine", selection: $backend) {
                         ForEach(SpeechPrototypeModel.Backend.allCases) { mode in
@@ -26,7 +29,7 @@ struct ScriptSetupView: View {
                 }
                 Section {
                     Button("Load sample for selected language") {
-                        text = localeID == "zh-CN" ? PrototypeSamples.chinese : PrototypeSamples.english
+                        text = QuickScript.sample(localization: localeID == "zh-CN" ? "zh-Hans" : localeID).text
                     }
                     TextEditor(text: $text).frame(minHeight: 260)
                         .accessibilityLabel("Test script").accessibilityIdentifier("script-editor")

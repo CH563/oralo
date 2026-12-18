@@ -85,7 +85,7 @@ struct UsageGuideView: View {
     private var basics: some View {
         VStack(alignment: .leading, spacing: 24) {
             GuideStep(number: 1, title: MacCopy.text("准备你的讲稿", "Prepare your script"),
-                detail: MacCopy.text("新建、导入 TXT / Markdown，或用示例稿开始。选中词语后，右键添加拼音或英文音标，并试听原词。", "Create a script, import TXT / Markdown, or try a sample. Select a word and right-click to add pinyin or IPA and hear its pronunciation."))
+                detail: MacCopy.text("新建讲稿、导入 TXT 或 Markdown 文件，也可以从示例稿开始。选中词语后，右键添加注音并试听原词。", "Create a script, import a TXT or Markdown file, or try a sample. Select a word and right-click to add a reading and hear the word."))
             GuideStep(number: 2, title: MacCopy.text("选好开讲方式", "Choose how to prompt"),
                 detail: MacCopy.text("点「开讲」检查语言、语音模型和麦克风。语音模式跟随你的节奏；手动或定速模式无需开麦。", "Choose Start speaking to check the language, speech model and microphone. Voice mode follows your pace; Manual and Paced keep the microphone off."))
             GuideStep(number: 3, title: MacCopy.text("自由发挥，也能接回", "Go off script. Find your place."),
@@ -94,7 +94,7 @@ struct UsageGuideView: View {
                 detail: MacCopy.text("从「讲稿工具」开始排练。结束后查看用时和复盘线索，回到原句修改，或检查是否需要注音。", "Start a rehearsal from Script tools. Review timing and cues afterward, return to a passage to edit, or check whether it needs a pronunciation hint."))
             Divider()
             HStack(spacing: 20) {
-                shortcut("Space", MacCopy.text("演讲暂停 / 继续", "Pause / resume in reader"))
+                shortcut(MacCopy.text("空格键", "Space"), MacCopy.text("演讲暂停 / 继续", "Pause / resume in reader"))
                 shortcut("←  →", MacCopy.text("上一句 / 下一句", "Previous / next cue"))
                 shortcut("⌘ ,", MacCopy.text("设置", "Settings"))
             }

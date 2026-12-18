@@ -2,22 +2,24 @@ import Foundation
 
 /// Counts spoken manuscript content, never titles or pronunciation annotations.
 public struct ScriptMetrics: Equatable, Sendable {
+    public let localeID: String
     public let characters: Int
     public let words: Int
     public var isEmpty: Bool { characters == 0 && words == 0 }
 
-    public init(text: String) {
+    public init(text: String, localeID: String = "zh-CN") {
+        self.localeID = localeID
         var characters = 0, words = 0, inWord = false
-        let scalars = Array(text.unicodeScalars)
+        let scalars = Array(text.precomposedStringWithCanonicalMapping.unicodeScalars)
         func isHan(_ value: UInt32) -> Bool {
             (0x3400...0x4DBF).contains(value) || (0x4E00...0x9FFF).contains(value)
                 || (0xF900...0xFAFF).contains(value) || (0x20000...0x323AF).contains(value)
         }
         func isWordLetter(_ scalar: Unicode.Scalar) -> Bool {
-            CharacterSet.letters.contains(scalar) && !isHan(scalar.value)
+            CharacterSet.letters.contains(scalar) && !SpeechText.isCharacterUnit(scalar)
         }
         for (index, scalar) in scalars.enumerated() {
-            if isHan(scalar.value) || CharacterSet.decimalDigits.contains(scalar) {
+            if SpeechText.isCharacterUnit(scalar) || CharacterSet.decimalDigits.contains(scalar) {
                 characters += 1; inWord = false
             } else if isWordLetter(scalar) {
                 if !inWord { words += 1 }; inWord = true
@@ -35,7 +37,7 @@ public struct ScriptMetrics: Equatable, Sendable {
 
     public func estimatedMinutes(preferences: ReadingPreferences) -> Double {
         var safe = preferences; safe.normalize()
-        return Double(characters) / safe.chineseCharactersPerMinute + Double(words) / safe.englishWordsPerMinute
+        return Double(characters) / safe.characterRate(for: localeID) + Double(words) / safe.englishWordsPerMinute
     }
 
     public enum Duration: Equatable, Sendable {

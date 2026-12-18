@@ -3,11 +3,23 @@ import OraloCore
 
 /// Dynamic system/error strings are localized at the UI boundary, never inside the audio callback.
 enum AppCopy {
-    static var chinese: Bool { Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true }
-    static var traditional: Bool { Bundle.main.preferredLocalizations.first == "zh-Hant" }
-    static func bilingual(_ zh: String, _ en: String) -> String {
-        let fallback = chinese ? (traditional ? zh.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? zh : zh) : en
-        return Bundle.main.localizedString(forKey: en, value: fallback, table: nil)
+    static let localization = resolvedLocalization(Bundle.main.preferredLocalizations.first ?? "en")
+
+    static func resolvedLocalization(_ identifier: String) -> String {
+        let tags = identifier.lowercased().replacingOccurrences(of: "_", with: "-").split(separator: "-")
+        guard tags.first == "zh" else { return identifier }
+        // An explicit script takes precedence over the region, e.g. zh-Hans-HK.
+        if tags.contains("hans") { return "zh-Hans" }
+        let traditional = tags.contains("hant") || tags.contains("tw") || tags.contains("hk") || tags.contains("mo")
+        return traditional ? "zh-Hant" : "zh-Hans"
+    }
+
+    static var interfaceLanguageName: String {
+        Locale(identifier: localization).localizedString(forIdentifier: localization) ?? localization
+    }
+    static func bilingual(_ zh: String, _ en: String.LocalizationValue) -> String {
+        // Format the translated template so the user's words stay verbatim.
+        localization == "zh-Hans" ? zh : String(localized: en)
     }
     static func text(_ key: String) -> String { Bundle.main.localizedString(forKey: key, value: nil, table: nil) }
     static func error(_ error: Error) -> String {
@@ -25,5 +37,8 @@ enum AppCopy {
 }
 
 extension ScriptDocument {
-    var localizedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AppCopy.text("Untitled script") : displayTitle }
+    var localizedTitle: String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AppCopy.text("Untitled script") : displayTitle
+        return conflict == nil ? name : name + " · " + AppCopy.bilingual("冲突副本", "Conflict copy")
+    }
 }

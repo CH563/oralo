@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C10000000000000000000001 = {isa = PBXBuildFile; productRef = C10000000000000000000002; };
 		A00000000000000000000001 /* OraloCore in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000002 /* OraloCore */; };
 /* End PBXBuildFile section */
 
@@ -22,7 +23,7 @@
 
 /* Begin PBXFrameworksBuildPhase section */
 		A00000000000000000000027 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A00000000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001 /* OraloCore in Frameworks */,); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001 /* OraloCore in Frameworks */, C10000000000000000000001,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -56,7 +57,7 @@
 			dependencies = ();
 			fileSystemSynchronizedGroups = (A00000000000000000000005 /* Oralo */,);
 			name = Oralo;
-			packageProductDependencies = (A00000000000000000000002 /* OraloCore */,);
+			packageProductDependencies = (A00000000000000000000002 /* OraloCore */, C10000000000000000000002,);
 			productName = Oralo;
 			productReference = A00000000000000000000003 /* Oralo.app */;
 			productType = "com.apple.product-type.application";
@@ -75,7 +76,7 @@
 			buildConfigurationList = A00000000000000000000015;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
-			knownRegions = (en, "zh-Hans", "zh-Hant", Base,);
+			knownRegions = (en, "zh-Hans", "zh-Hant", ja, ko, Base,);
 			mainGroup = A00000000000000000000007;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (A00000000000000000000016 /* OraloCore */,);
@@ -143,6 +144,7 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		C10000000000000000000002 = {isa = XCSwiftPackageProductDependency; productName = OraloServices; };
 		A00000000000000000000002 /* OraloCore */ = {isa = XCSwiftPackageProductDependency; productName = OraloCore; };
 /* End XCSwiftPackageProductDependency section */
 

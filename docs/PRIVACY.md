@@ -2,7 +2,15 @@
 
 [English](PRIVACY.md) · [简体中文](PRIVACY.zh-CN.md) · [Project](../README.md)
 
-The table below describes the iOS app; the macOS preview has its platform-specific notes below. **Oralo does not upload scripts or microphone audio to a developer-operated server.** It saves your work locally so it can be reopened and reviewed. There is no account system, advertising SDK or analytics SDK in the app.
+Oralo saves your work on your device. **Oralo does not upload scripts or microphone audio to a developer-operated server.** There is no Oralo account system, advertising SDK or analytics SDK in the app. The table describes iPhone and iPad. Mac differences are covered below.
+
+## Optional iCloud sync in 1.1
+
+Oralo 1.0 stores scripts separately on each device. In 1.1, sync is off by default. If you enable it, the app merges local scripts with your private CloudKit library. Devices using the same Apple Account with sync enabled share titles, original drafts, current text, pronunciation hints, pause marks, language and revision metadata. Reading preferences, session history and snapshots stay local. Read aloud uses a system voice without turning on the microphone or speech recognition.
+
+Turning off sync keeps both local and cloud copies. Clearing local data turns off sync first and removes unsynced work from this device. Existing cloud copies may download again when you re-enable sync. Deleting a script while sync is on removes it from iCloud and removes related records on each syncing device. The separate bulk action in iCloud settings applies to all synced scripts. A deletion marker without the script text may remain. Conflicting offline edits may survive as separate copies.
+
+[Privacy policy](https://oralo.fun/privacy/?lang=en) · [Sync controls](../oralo-ios/Packages/OraloCore/Sources/OraloServices/CloudSyncSection.swift) · [Sync record](../oralo-ios/Packages/OraloCore/Sources/OraloCore/ScriptSyncRecord.swift)
 
 | Data | Handling |
 | --- | --- |
@@ -31,9 +39,9 @@ App data is not excluded from system device backups. Device backup settings and 
 - **Delete all local data** clears app-managed scripts, pronunciation notes, records, snapshots, recovery copies and preferences.
 - None of these actions erases system device backups or copies already exported to another location.
 
-## macOS preview
+## macOS
 
-The native Mac app has no account, advertising SDK or analytics SDK. Scripts, readings, preferences and rehearsal/presentation records stay in its local app sandbox. Microphone audio and full recognition transcripts are processed transiently, not recorded to files. It uses the shared deletion-safe repositories; exported files and system backups remain outside app deletion.
+CloudKit-enabled Mac builds offer the same optional script sync. The GitHub preview uses a separate local library and has no iCloud access. Preferences and session records stay in its local sandbox. Audio and recognition results are processed in memory. Deleting app data leaves exported files and system backups intact.
 
 The floating prompt is an AppKit window, with no camera capture, screen capture or network video call. Meeting software can capture it when sharing the whole desktop. Oralo itself does not request camera, screen-recording or Accessibility access for prompting. On-device model downloads require the user's explicit action. The Settings support-information action copies version, OS, recognition mode and language, without script contents.
 

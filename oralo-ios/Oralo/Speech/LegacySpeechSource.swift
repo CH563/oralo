@@ -58,7 +58,7 @@ final class LegacySpeechSource: SpeechSource {
                 try Task.checkCancellation()
                 consecutiveFailures += 1
                 guard consecutiveFailures <= 2 else { throw error }
-                event(.restarting("Recognition interrupted. Retrying (\(consecutiveFailures)/2)…"))
+                event(.restarting(String(localized: "Recognition interrupted. Retrying (\(consecutiveFailures)/2)…")))
                 try await Task.sleep(for: .milliseconds(600))
             }
         }

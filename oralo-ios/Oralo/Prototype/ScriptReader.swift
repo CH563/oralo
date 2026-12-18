@@ -2,6 +2,35 @@ import OraloCore
 import SwiftUI
 import UIKit
 
+/// Live speech and synthesized playback share the same reading surface. Only a
+/// live session supplies a selection action or a predicted lead.
+struct PresentationScript: View {
+    let cues: [ScriptCue]
+    let confirmed: ReadingCursor.Position
+    let position: ReadingCursor.Position
+    let pauseAfter: Set<UUID>
+    let pronunciations: [UUID: [Pronunciation]]
+    var presenting = true
+    var controlsVisible = true
+    var select: ((ScriptCue) -> Void)?
+    var revealControls: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
+
+    var body: some View {
+        let preferences = ReadingPreferencesStore.shared.value
+        ScriptReader(cues: cues, recognizedIndex: confirmed.cueIndex, confirmedCharacters: confirmed.characterCount,
+                     position: position, fontSize: preferences.fontSize * scale,
+                     presenting: presenting, controlsVisible: controlsVisible, reduceMotion: reduceMotion,
+                     pauseAfter: pauseAfter, pronunciations: pronunciations,
+                     select: select, revealControls: revealControls)
+            .scaleEffect(x: preferences.mirrorsText ? -1 : 1, y: 1)
+            .frame(maxWidth: 960)
+            .frame(maxWidth: .infinity)
+            .background(OraloStyle.canvas)
+    }
+}
+
 /// TextKit supplies the *laid-out line* of the cursor, including wrapping and Dynamic Type.
 /// Updating paint attributes does not rebuild hundreds of SwiftUI sentence views per tick.
 struct ScriptReader: UIViewRepresentable {
@@ -15,7 +44,7 @@ struct ScriptReader: UIViewRepresentable {
     let reduceMotion: Bool
     var pauseAfter: Set<UUID> = []
     var pronunciations: [UUID: [Pronunciation]] = [:]
-    let select: (ScriptCue) -> Void
+    let select: ((ScriptCue) -> Void)?
     let revealControls: () -> Void
 
     func makeUIView(context: Context) -> ReaderTextView { ReaderTextView() }
@@ -79,7 +108,9 @@ final class ReaderTextView: UITextView, UITextViewDelegate {
     func update(_ next: ScriptReader) {
         let previous = configuration
         configuration = next
-        let rebuild = previous?.cues != next.cues || previous?.fontSize != next.fontSize || previous?.pauseAfter != next.pauseAfter || previous?.pronunciations != next.pronunciations
+        let rebuild = previous?.cues != next.cues || previous?.fontSize != next.fontSize ||
+            previous?.pauseAfter != next.pauseAfter || previous?.pronunciations != next.pronunciations ||
+            (previous?.select == nil) != (next.select == nil)
         let presentationChanged = previous?.presenting != next.presenting
         if rebuild { buildText(next) }
         showsVerticalScrollIndicator = !next.presenting
@@ -93,7 +124,7 @@ final class ReaderTextView: UITextView, UITextViewDelegate {
             immediateAlignment = rebuild || presentationChanged
             setNeedsLayout()
         }
-        if rebuild || previous?.recognizedIndex != next.recognizedIndex {
+        if next.select != nil, rebuild || previous?.recognizedIndex != next.recognizedIndex {
             if let oldIndex = previous?.recognizedIndex, cueElements.indices.contains(oldIndex) {
                 cueElements[oldIndex].accessibilityTraits = .button
             }
@@ -136,13 +167,14 @@ final class ReaderTextView: UITextView, UITextViewDelegate {
         cueElements = configuration.cues.enumerated().map { index, cue in
             let element = ReaderCueElement(reader: self, index: index)
             element.accessibilityLabel = String(format: AppCopy.text("Sentence %lld. %@"), index + 1, cue.text)
-            element.accessibilityHint = AppCopy.text("Continue from this sentence")
+            if configuration.select != nil { element.accessibilityHint = AppCopy.text("Continue from this sentence") }
             if let readings = configuration.pronunciations[cue.id], !readings.isEmpty {
-                element.accessibilityHint = AppCopy.text("Continue from this sentence.") + " " + readings.map { "\($0.term): \($0.reading)" }.joined(separator: "; ")
-                element.accessibilityValue = readings.map { "\($0.term): \($0.reading)" }.joined(separator: "; ")
+                let description = readings.map { "\($0.term): \($0.reading)" }.joined(separator: "; ")
+                if configuration.select != nil { element.accessibilityHint = AppCopy.text("Continue from this sentence.") + " " + description }
+                element.accessibilityValue = description
             }
             element.accessibilityIdentifier = "cue-\(index)"
-            element.accessibilityTraits = index == configuration.recognizedIndex ? [.button, .selected] : .button
+            element.accessibilityTraits = configuration.select == nil ? .staticText : .button
             return element
         }
         lastAlignedLine = nil
@@ -173,7 +205,9 @@ final class ReaderTextView: UITextView, UITextViewDelegate {
     }
 
     private func paint(_ configuration: ScriptReader) {
-        guard cueRanges.indices.contains(configuration.position.cueIndex) else { return }
+        guard cueRanges.indices.contains(configuration.position.cueIndex),
+              cueRanges.indices.contains(configuration.recognizedIndex),
+              !configuration.cues[configuration.position.cueIndex].text.isEmpty else { return }
         let accent = configuration.presenting && traitCollection.userInterfaceStyle == .dark ? UIColor(red: 0.74, green: 0.72, blue: 1, alpha: 1)
             : UIColor(named: "AccentColor") ?? .systemIndigo
         textStorage.beginEditing()
@@ -281,15 +315,16 @@ final class ReaderTextView: UITextView, UITextViewDelegate {
         return UIAccessibility.convertToScreenCoordinates(rect, in: self)
     }
 
-    func activateCue(_ index: Int) {
-        guard let configuration else { return }
-        if configuration.presenting && !configuration.controlsVisible { configuration.revealControls(); return }
-        guard configuration.cues.indices.contains(index) else { return }
-        configuration.select(configuration.cues[index])
+    @discardableResult func activateCue(_ index: Int) -> Bool {
+        guard let configuration, let select = configuration.select,
+              configuration.cues.indices.contains(index) else { return false }
+        if configuration.presenting && !configuration.controlsVisible { configuration.revealControls(); return true }
+        select(configuration.cues[index])
+        return true
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        guard let configuration else { return }
+        guard let configuration, configuration.select != nil else { return }
         if configuration.presenting && !configuration.controlsVisible { configuration.revealControls(); return }
         let point = gesture.location(in: self)
         let textPoint = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
@@ -301,7 +336,10 @@ final class ReaderTextView: UITextView, UITextViewDelegate {
         if let index = cueRanges.firstIndex(where: { NSLocationInRange(character, $0) }) { activateCue(index) }
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { browsing = true }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        browsing = true
+        lastAlignedLine = nil
+    }
 }
 
 private final class ReaderCueElement: UIAccessibilityElement {
@@ -320,7 +358,6 @@ private final class ReaderCueElement: UIAccessibilityElement {
     }
 
     override func accessibilityActivate() -> Bool {
-        reader?.activateCue(index)
-        return reader != nil
+        reader?.activateCue(index) ?? false
     }
 }

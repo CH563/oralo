@@ -9,10 +9,10 @@ public struct ReadingProgress: Sendable {
     public private(set) var tokensPerSecond: Double
     private let hasHan: Bool
 
-    public init(text: String, initialRate: Double? = nil) {
-        tokens = CueMatcher.tokenize(text)
+    public init(text: String, localeID: String = "zh-CN", initialRate: Double? = nil) {
+        tokens = CueMatcher.tokenize(text, localeID: localeID)
         characterCount = text.count
-        hasHan = text.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) || (0x20000...0x3134F).contains($0.value) }
+        hasHan = text.unicodeScalars.contains(where: SpeechText.isCharacterUnit)
         tokensPerSecond = min(hasHan ? 8 : 4, max(1, initialRate ?? (hasHan ? 4.5 : 2.4)))
     }
 
@@ -55,7 +55,7 @@ public struct ReadingProgress: Sendable {
         var end = confirmedTokenCount
         for _ in 0..<lead where end < tokens.count {
             let token = tokens[end].value
-            let isHan = token.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) || (0x20000...0x3134F).contains($0.value) }
+            let isHan = token.unicodeScalars.contains(where: SpeechText.isCharacterUnit)
             // A mixed-language cue must not treat English words as Han characters.
             if !isHan && hasHan { return end == confirmedTokenCount ? end + 1 : end }
             end += 1

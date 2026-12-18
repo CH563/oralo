@@ -12,7 +12,20 @@ final class RehearsalStore {
     var recovered = false
     private(set) var generation = UUID()
     private(set) var validity = UUID()
-    var activeSessions: Set<UUID> = []
+    private var cloudLiveIDs: Set<UUID>?
+    var activeSessions: Set<UUID> = [] {
+        didSet {
+            if activeSessions.isEmpty, let ids = cloudLiveIDs {
+                Task { await reconcileCloudLibrary(liveScriptIDs: ids) }
+            }
+        }
+    }
+    func reconcileCloudLibrary(liveScriptIDs: Set<UUID>) async {
+        cloudLiveIDs = liveScriptIDs
+        guard activeSessions.isEmpty else { return }
+        cloudLiveIDs = nil
+        await reload(liveScriptIDs: liveScriptIDs)
+    }
     func reload(liveScriptIDs: Set<UUID>) async {
         loaded = false; validity = UUID()
         await load(liveScriptIDs: liveScriptIDs)

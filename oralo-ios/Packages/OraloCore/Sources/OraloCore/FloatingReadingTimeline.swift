@@ -13,22 +13,23 @@ public struct FloatingReadingTimeline: Sendable {
     public let textLength: Int
     public let pauses: [Double]
 
-    public init(document: ScriptDocument, chineseRate: Double = 240, englishRate: Double = 140) {
-        let chinese = chineseRate.isFinite ? min(320, max(160, chineseRate)) : 240
+    public init(document: ScriptDocument, chineseRate: Double = 240, englishRate: Double = 140, japaneseRate: Double = 320, koreanRate: Double = 280) {
+        let preferences = ReadingPreferences(chineseCharactersPerMinute: chineseRate, japaneseCharactersPerMinute: japaneseRate, koreanSyllablesPerMinute: koreanRate)
+        let chinese = preferences.characterRate(for: document.localeID)
         let english = englishRate.isFinite ? min(220, max(100, englishRate)) : 140
         let text = document.text
         var result: [Unit] = [], time = 0.0, index = text.startIndex
         while index < text.endIndex {
             let start = index, character = text[index]
             index = text.index(after: index)
-            let han = character.unicodeScalars.contains(where: SpeechText.isHan)
+            let han = character.unicodeScalars.contains(where: SpeechText.isCharacterUnit)
             if character.isLetter && !han {
                 while index < text.endIndex {
                     let next = text[index]
-                    if next.isLetter && !next.unicodeScalars.contains(where: SpeechText.isHan) { index = text.index(after: index) }
+                    if next.isLetter && !next.unicodeScalars.contains(where: SpeechText.isCharacterUnit) { index = text.index(after: index) }
                     else if ["'", "’", "-"].contains(next), text.index(after: index) < text.endIndex,
                             text[text.index(after: index)].isLetter,
-                            !text[text.index(after: index)].unicodeScalars.contains(where: SpeechText.isHan) { index = text.index(after: index) }
+                            !text[text.index(after: index)].unicodeScalars.contains(where: SpeechText.isCharacterUnit) { index = text.index(after: index) }
                     else { break }
                 }
             }

@@ -7,15 +7,14 @@ enum MacCopy {
         return text(error.localizedDescription)
     }
     static func text(_ english: String) -> String {
-        guard chinese, let translated = MacErrorCopy.translations[english] else { return english }
-        return text(translated, english)
+        if sampleLanguage == "zh-Hans", let translated = MacErrorCopy.translations[english] { return translated }
+        return Bundle.main.localizedString(forKey: english, value: english, table: nil)
     }
-    static var chinese: Bool { (Bundle.main.preferredLocalizations.first ?? Locale.preferredLanguages.first)?.hasPrefix("zh") == true }
-    static var traditional: Bool { (Bundle.main.preferredLocalizations.first ?? Locale.preferredLanguages.first).map { $0.contains("Hant") || $0.hasPrefix("zh-TW") || $0.hasPrefix("zh-HK") || $0.hasPrefix("zh-MO") } ?? false }
-    static var sampleLanguage: String { chinese ? (traditional ? "zh-Hant" : "zh-Hans") : "en" }
-    static func text(_ zh: String, _ en: String) -> String {
-        guard chinese else { return en }
-        return traditional ? zh.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? zh : zh
+    // The bundle resolves regional preferences (including zh-TW and zh-HK) to its supported languages.
+    static let sampleLanguage = Bundle.main.preferredLocalizations.first ?? "en"
+    static func text(_ zh: String, _ en: String.LocalizationValue) -> String {
+        // Localize the format before interpolation so selected words keep their original spelling.
+        sampleLanguage == "zh-Hans" ? zh : String(localized: en)
     }
     static func duration(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds.isFinite ? seconds : 0))
@@ -40,18 +39,19 @@ enum MacCopy {
         case .ignored: text("已暂时忽略", "Skipped for now")
         }
     }
-    @MainActor static func metrics(_ text: String, preferences: MacPreferences? = nil) -> String {
-        let metrics = ScriptMetrics(text: text)
+    @MainActor static func metrics(_ text: String, localeID: String = "zh-CN", preferences: MacPreferences? = nil) -> String {
+        metrics(ScriptMetrics(text: text, localeID: localeID), preferences: preferences)
+    }
+    @MainActor static func metrics(_ metrics: ScriptMetrics, preferences: MacPreferences? = nil) -> String {
         guard metrics.characters + metrics.words > 0 else {
             return Self.text("0 字 · 时长待估算", "0 words · Duration —")
         }
         let minutes = max(1, Int(metrics.estimatedMinutes(preferences: preferences?.estimates ?? ReadingPreferences()).rounded(.up)))
         var parts: [String] = []
-        if metrics.characters > 0 { parts.append(chinese ? "\(metrics.characters) 字" : "\(metrics.characters) characters") }
-        if metrics.words > 0 { parts.append(chinese ? "\(metrics.words) 词" : "\(metrics.words) \(metrics.words == 1 ? "word" : "words")") }
-        parts.append(chinese ? "约 \(minutes) 分钟" : "About\u{00A0}\(minutes)\u{00A0}min")
-        let result = parts.joined(separator: " · ")
-        return Self.text(result, result)
+        if metrics.characters > 0 { parts.append(Self.text("\(metrics.characters) 字", "\(metrics.characters) characters")) }
+        if metrics.words > 0 { parts.append(Self.text("\(metrics.words) 词", "\(metrics.words) words")) }
+        parts.append(Self.text("约 \(minutes) 分钟", "About \(minutes) min"))
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -97,5 +97,16 @@ struct SoundWave: View {
         .accessibilityLabel(MacCopy.text("麦克风音量", "Microphone level"))
         .accessibilityIdentifier("sound-wave")
         .accessibilityValue(active ? MacCopy.text("正在收音", "Listening") : MacCopy.text("已暂停", "Paused"))
+    }
+}
+
+
+extension ScriptDocument {
+    var localizedTitle: String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? MacCopy.text("未命名讲稿", "Untitled script") : name
+    }
+    var libraryTitle: String {
+        conflict == nil ? localizedTitle : localizedTitle + " · " + MacCopy.text("冲突副本", "Conflict copy")
     }
 }

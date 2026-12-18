@@ -3,6 +3,105 @@ import AppKit
 import Carbon
 
 nonisolated final class MacUITests: XCTestCase {
+    @MainActor func testDeletionReturnsToLibraryAndBatchSelectionUsesVisibleResults() throws {
+        let original = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
+        let sources = TISCreateInputSourceList([kTISPropertyInputSourceID as String: "com.apple.keylayout.ABC"] as CFDictionary, false).takeRetainedValue() as! [TISInputSource]
+        XCTAssertEqual(TISSelectInputSource(try XCTUnwrap(sources.first)), noErr)
+        defer { TISSelectInputSource(original) }
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-library=\(UUID())", "--ui-silent", "-AppleLanguages", "(en)"]
+        app.launch(); continueWelcome(app)
+        defer { app.terminate() }
+        let title = app.textFields["script-title"]
+        for name in ["Keep this script", "Batch one", "Batch two", "Delete from editor"] {
+            app.buttons["new-script"].click()
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            title.click(); app.typeKey("a", modifierFlags: .command); title.typeText(name)
+            if name != "Delete from editor" { app.buttons["back-to-library"].click() }
+        }
+        app.buttons["delete-script"].click()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4))
+        app.alerts.firstMatch.buttons["Delete"].click()
+        XCTAssertTrue(app.buttons["select-scripts"].waitForExistence(timeout: 8))
+        XCTAssertFalse(title.exists)
+        let scripts = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-script-"))
+        XCTAssertEqual(scripts.count, 3)
+        app.buttons["select-scripts"].click()
+        XCTAssertFalse(app.buttons["delete-selected-scripts"].isEnabled)
+        scripts.firstMatch.click()
+        XCTAssertFalse(title.exists)
+        XCTAssertTrue(app.buttons["delete-selected-scripts"].isEnabled)
+        scripts.firstMatch.click()
+        XCTAssertFalse(app.buttons["delete-selected-scripts"].isEnabled)
+        app.buttons["select-all-scripts"].click()
+        capture("batch-grid-selected", app)
+        let search = app.searchFields["script-search"]
+        search.click(); search.typeText("Batch")
+        XCTAssertEqual(scripts.count, 2)
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "List")).firstMatch.click()
+        capture("batch-list-selected", app)
+        app.buttons["delete-selected-scripts"].click()
+        XCTAssertTrue(app.alerts.firstMatch.staticTexts["Delete 2 scripts?"].waitForExistence(timeout: 4))
+        app.alerts.firstMatch.buttons["Cancel"].click()
+        XCTAssertEqual(scripts.count, 2)
+        app.buttons["delete-selected-scripts"].click()
+        app.alerts.firstMatch.buttons["Delete"].click()
+        XCTAssertTrue(app.staticTexts["No scripts found"].waitForExistence(timeout: 8))
+        search.click(); app.typeKey("a", modifierFlags: .command); app.typeKey(.delete, modifierFlags: [])
+        XCTAssertTrue(scripts.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(scripts.count, 1)
+        XCTAssertEqual(scripts.firstMatch.label, "Keep this script")
+        app.buttons["select-scripts"].click()
+        app.buttons["select-all-scripts"].click()
+        app.buttons["delete-selected-scripts"].click()
+        app.alerts.firstMatch.buttons["Delete"].click()
+        XCTAssertTrue(app.buttons["sample-script"].waitForExistence(timeout: 8))
+        XCTAssertFalse(title.exists)
+    }
+
+    @MainActor func testJapaneseKoreanReadAloudControls() {
+        for (language, title, whole, listening) in [("ja", "チームの四半期報告", "原稿全体を読む", "収音中"), ("ko", "팀 분기 보고", "원고 전체 읽기", "듣는 중")] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--ui-library=\(UUID())", "--ui-silent", "-AppleLanguages", "(\(language))"]
+            app.launch()
+            defer { app.terminate() }
+            continueWelcome(app)
+            XCTAssertTrue(app.buttons["sample-script"].waitForExistence(timeout: 8))
+            app.buttons["sample-script"].click()
+            XCTAssertEqual(app.textFields["script-title"].value as? String, title)
+            let counts = app.staticTexts["script-metrics"]
+            XCTAssertTrue(counts.waitForExistence(timeout: 5))
+            let countText = counts.label + (counts.value as? String ?? "")
+            XCTAssertFalse(countText.contains("characters"))
+            XCTAssertTrue(countText.contains(language == "ja" ? "文字" : "자"))
+            let preview = app.buttons["open-read-aloud"]
+            XCTAssertTrue(preview.isHittable)
+            preview.click()
+            let reader = app.windows.matching(identifier: "presentation-window").firstMatch
+            XCTAssertTrue(reader.waitForExistence(timeout: 5))
+            let manuscript = reader.descendants(matching: .any).matching(identifier: "presentation-reader").firstMatch
+            XCTAssertTrue(manuscript.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.sheets.firstMatch.exists)
+            for id in ["reader-end", "reader-settings", "reader-fullscreen"] {
+                XCTAssertTrue(reader.buttons[id].isHittable, id)
+            }
+            let entire = reader.buttons["read-aloud-whole"]
+            XCTAssertTrue(entire.waitForExistence(timeout: 5))
+            XCTAssertEqual(entire.label, whole)
+            XCTAssertTrue(entire.isHittable)
+            XCTAssertFalse(reader.buttons["read-aloud-selection"].exists)
+            XCTAssertFalse(reader.buttons["reader-pick-up"].exists)
+            XCTAssertFalse(reader.staticTexts["speech-status"].exists)
+            let listeningStatus = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", listening, listening)
+            XCTAssertFalse(reader.staticTexts.matching(listeningStatus).firstMatch.exists)
+            capture("reader-read-aloud-\(language)", app)
+            reader.buttons["reader-end"].click()
+            XCTAssertTrue(reader.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(preview.isHittable)
+            XCTAssertEqual(app.textFields["script-title"].value as? String, title)
+        }
+    }
+
     @MainActor func testAlignmentAtNarrowWidthsAndAfterRelaunch() throws {
         let original = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
         let sources = TISCreateInputSourceList([kTISPropertyInputSourceID as String: "com.apple.keylayout.ABC"] as CFDictionary, false).takeRetainedValue() as! [TISInputSource]
@@ -23,6 +122,10 @@ nonisolated final class MacUITests: XCTestCase {
             XCTAssertEqual(window.frame.width, 900, accuracy: 8)
             let locale = app.popUpButtons["speech-language"]
             XCTAssertTrue(locale.exists)
+            let listen = app.buttons["open-read-aloud"]
+            XCTAssertTrue(listen.isHittable)
+            XCTAssertEqual(listen.label, language == "en" ? "Read aloud" : "试听")
+            XCTAssertEqual(listen.frame.midY, locale.frame.midY, accuracy: 5)
             XCTAssertFalse(app.staticTexts[language == "en" ? "Speech language" : "演讲语言"].exists)
             XCTAssertEqual(locale.frame.minX, app.textFields["script-title"].frame.minX, accuracy: 5)
             let text = app.textViews["script-editor"].value as? String
@@ -427,12 +530,14 @@ nonisolated final class MacUITests: XCTestCase {
         app.typeKey("a", modifierFlags: [.command])
         XCTAssertTrue(app.buttons["open-pronunciation"].isEnabled)
         app.buttons["open-pronunciation"].click()
-        let field = app.textFields["pronunciation-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 6))
-        XCTAssertTrue(NSPredicate(format: "value CONTAINS %@", "mæp").evaluate(with: field)
-            || XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "mæp"), object: field)], timeout: 5) == .completed)
-        let reading = field.value as? String ?? ""
+        let preview = app.descendants(matching: .any)["pronunciation-preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.textFields["pronunciation-field"].exists)
+        XCTAssertFalse(app.buttons["pronunciation-restore"].exists)
+        XCTAssertEqual(preview.label, "roadmap")
+        let reading = preview.value as? String ?? ""
         XCTAssertTrue(reading.contains("mæp"))
+        XCTAssertTrue(app.buttons["pronunciation-save"].isEnabled)
         app.buttons["pronunciation-listen"].click()
         app.buttons["pronunciation-save"].click()
         XCTAssertTrue(app.buttons["start-speaking"].waitForExistence(timeout: 4))
@@ -447,8 +552,8 @@ nonisolated final class MacUITests: XCTestCase {
         body.click()
         app.typeKey("a", modifierFlags: [.command])
         app.buttons["open-pronunciation"].click()
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
-        XCTAssertEqual(field.value as? String, reading)
+        XCTAssertTrue(preview.waitForExistence(timeout: 4))
+        XCTAssertEqual(preview.value as? String, reading)
         app.buttons["pronunciation-save"].click()
         capture("09-workspace-pronunciation", app)
         app.buttons["start-speaking"].click()

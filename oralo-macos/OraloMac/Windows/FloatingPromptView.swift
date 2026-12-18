@@ -34,11 +34,7 @@ struct FloatingPromptView: View {
                     PromptButton(title: MacCopy.text("调整悬浮窗", "Adjust floating prompt"), symbol: "slider.horizontal.3", identifier: "floating-settings", action: windows.toggleFloatingSettings)
                         .opacity(controlsVisible ? 1 : 0).allowsHitTesting(controlsVisible).accessibilityHidden(!controlsVisible)
                 }.buttonStyle(.borderless).padding(.horizontal, 12).padding(.top, 6)
-                MacReader(session: session, fontSize: windows.preferences.floatingFontSize, floating: true, dark: scheme == .dark,
-                          lineSpacing: windows.preferences.floatingLineSpacing,
-                          highlightColor: windows.preferences.floatingHighlight.color(dark: scheme == .dark, custom: windows.preferences.floatingCustomHighlight),
-                          alignment: windows.preferences.textAlignment)
-                    .scaleEffect(x: windows.preferences.mirror ? -1 : 1, y: 1)
+                MacReader(content: .init(session: session), preferences: windows.preferences, floating: true)
                 HStack(spacing: 10) {
                     PromptButton(title: session.busy ? MacCopy.text("暂停收音", "Pause listening") : MacCopy.text("继续收音", "Resume listening"),
                                  symbol: session.busy ? "pause.fill" : "play.fill", identifier: "floating-toggle", action: session.toggle)

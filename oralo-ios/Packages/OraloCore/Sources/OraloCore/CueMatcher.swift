@@ -45,12 +45,14 @@ public struct CueMatcher: Sendable {
         public var strength: Double { Double(evidenceCount) * (2 * score - 1) }
     }
 
+    private let localeID: String
     private let references: [[String]]
     private let postings: [String: Set<Int>]
     private static let fillers: Set<String> = ["嗯", "呃", "啊", "呢", "呀", "um", "uh"]
 
-    public init(cues: [ScriptCue]) {
-        references = cues.map { Self.tokens($0.text) }
+    public init(cues: [ScriptCue], localeID: String = "zh-CN") {
+        self.localeID = localeID
+        references = cues.map { Self.tokens($0.text, localeID: localeID) }
         var index: [String: Set<Int>] = [:]
         for (cue, tokens) in references.enumerated() {
             for key in Self.keys(tokens) { index[key, default: []].insert(cue) }
@@ -61,7 +63,7 @@ public struct CueMatcher: Sendable {
     public func match(_ transcript: String, currentIndex: Int, currentTokenEnd: Int = 0,
                       recoveryTokens: [String]? = nil) -> Match? {
         guard references.indices.contains(currentIndex) else { return nil }
-        let heard = Array(Self.heardTokens(transcript).suffix(24))
+        let heard = Array(Self.heardTokens(transcript, localeID: localeID).suffix(24))
         let recovery = Array((recoveryTokens ?? heard).suffix(24))
         guard !heard.isEmpty else { return nil }
         var retrieval: [Int: Double] = [:]
@@ -104,9 +106,9 @@ public struct CueMatcher: Sendable {
         return winner
     }
 
-    public static func tokens(_ text: String) -> [String] { tokenize(text).map(\.value) }
-    public static func tokenize(_ text: String) -> [TextToken] { SpeechText.tokenize(text) }
-    public static func heardTokens(_ text: String) -> [String] { tokens(text).filter { !fillers.contains($0) } }
+    public static func tokens(_ text: String, localeID: String = "zh-CN") -> [String] { tokenize(text, localeID: localeID).map(\.value) }
+    public static func tokenize(_ text: String, localeID: String = "zh-CN") -> [TextToken] { SpeechText.tokenize(text, localeID: localeID) }
+    public static func heardTokens(_ text: String, localeID: String = "zh-CN") -> [String] { tokens(text, localeID: localeID).filter { !fillers.contains($0) } }
 
     private static func keys(_ tokens: [String]) -> Set<String> {
         var result = Set(tokens.map { "w:" + $0 })
@@ -136,7 +138,7 @@ public struct CueMatcher: Sendable {
         guard !input.isEmpty, !reference.isEmpty else { return nil }
         let heard = Array(input.reversed())
         let target = Array(reference.reversed())
-        let hasHan = input.contains { $0.unicodeScalars.contains(where: SpeechText.isHan) }
+        let hasHan = input.contains { $0.unicodeScalars.contains(where: SpeechText.isCharacterUnit) }
         let exactMinimum = recovery ? (hasHan ? 6 : 3) : (hasHan ? 3 : 2)
         let fuzzyMinimum = recovery ? (hasHan ? 8 : 5) : (hasHan ? 5 : 3)
         let threshold = recovery ? 0.78 : 0.72

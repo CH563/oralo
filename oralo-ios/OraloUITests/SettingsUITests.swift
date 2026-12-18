@@ -130,6 +130,10 @@ final class SettingsUITests: XCTestCase {
         try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription, .trait, .textClipped])
         tap(app, "privacy-settings")
         XCTAssertTrue(app.navigationBars["隐私与开源说明"].waitForExistence(timeout: 5))
+        let privacyLink = app.descendants(matching: .any)["privacy-policy-link"].firstMatch
+        XCTAssertTrue(privacyLink.waitForExistence(timeout: 5))
+        XCTAssertTrue(privacyLink.isHittable)
+        XCTAssertEqual(privacyLink.label, "隐私政策")
         capture(app, "09-privacy-dark-large-type")
         for _ in 0..<16 {
             if app.buttons["mit-license"].exists && app.buttons["mit-license"].isHittable { break }

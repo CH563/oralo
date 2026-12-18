@@ -4,7 +4,8 @@ final class ReadingToolsUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
     @MainActor private func launch(language: String = "en", extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-library=\(UUID())", "-AppleLanguages", "(\(language))", "-AppleLocale", language == "en" ? "en_US" : "zh_CN"] + extra
+        let locale = language == "en" ? "en_US" : language.hasPrefix("zh-Hant") ? "zh_TW" : "zh_CN"
+        app.launchArguments = ["--ui-library=\(UUID())", "-AppleLanguages", "(\(language))", "-AppleLocale", locale] + extra
         app.launch(); XCTAssertTrue(app.buttons["new-script-menu"].waitForExistence(timeout: 15))
         return app
     }
@@ -50,6 +51,28 @@ final class ReadingToolsUITests: XCTestCase {
     }
     @MainActor func testSimplifiedSampleUsesAppLanguage() { checkSample(language: "zh-Hans", title: "团队季度汇报", excerpt: "本季度收入增长", count: "210", screenshot: "04-Hans-sample") }
     @MainActor func testTraditionalSampleUsesAppLanguage() { checkSample(language: "zh-Hant", title: "團隊季度匯報", excerpt: "本季營收成長", count: "208", screenshot: "05-Hant-sample") }
+    @MainActor func testTraditionalInterfaceKeepsOriginalManuscriptAndReadings() {
+        let app = launch(language: "zh-Hant-TW", extra: ["--ui-pronunciation-fixture", "--ui-pronunciation-seeded", "--ui-appearance=light"])
+        defer { app.terminate() }
+        tap(app, "settings")
+        let interface = app.descendants(matching: .any)["interface-language"].firstMatch
+        XCTAssertTrue(interface.waitForExistence(timeout: 8))
+        XCTAssertTrue(interface.label.contains("介面語言"))
+        XCTAssertTrue((interface.label + (interface.value as? String ?? "")).contains("繁體"))
+        capture(app, "settings-zh-Hant")
+        tap(app, "close-settings")
+        tap(app, "script-Reading rehearsal")
+        tap(app, "pronunciation-count")
+        tap(app, "reading-item-夯实")
+        let preview = app.staticTexts["pronunciation-preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 6))
+        XCTAssertEqual(preview.label, "夯实")
+        XCTAssertEqual(preview.value as? String, "hāng shí")
+        XCTAssertEqual(app.buttons["pronunciation-save"].label, "儲存")
+        XCTAssertEqual(app.switches["pronunciation-show"].label, "演講時顯示")
+        capture(app, "preview-zh-Hant")
+        tap(app, "pronunciation-cancel")
+    }
     @MainActor private func checkSample(language: String, title: String, excerpt: String, count: String, screenshot: String) {
         let app = launch(language: language, extra: ["--ui-appearance=dark"])
         tap(app, "sample-script")
@@ -92,7 +115,7 @@ final class ReadingToolsUITests: XCTestCase {
         let count = app.staticTexts["sentence-count"].label
         option(app, "toggle-sentences")
         let text = app.textViews["saved-script-editor"]
-        text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 100, dy: 27)).tap()
+        app.expandedScriptTextPoint(x: 100, y: 27).tap()
         text.typeText("Updated ")
         option(app, "save-script"); option(app, "toggle-sentences")
         XCTAssertEqual(app.staticTexts["sentence-count"].label, count)

@@ -65,14 +65,14 @@ import OraloCore
         #expect(session.follower.reading.confirmedCharacterCount > 1)
         let scroll = ReadingScrollView(frame: CGRect(x: 0, y: 0, width: 520, height: 170))
         let view = ReadingTextView(); scroll.documentView = view
-        view.update(session: session, fontSize: 28, floating: true, dark: false)
+        view.update(.init(session: session), fontSize: 28, floating: true, dark: false)
         view.fit(viewport: scroll.contentSize)
         let original = view.string, oldHeight = view.frame.height
         let ruby = try #require(view.layoutManager as? PronunciationLayoutManager)
         let readings = ruby.readings
         #expect(readings.count == 1)
         let color = HighlightColor(rgb: 0x16794F).nsColor
-        view.update(session: session, fontSize: 28, floating: true, dark: false, lineSpacing: 18, highlightColor: color)
+        view.update(.init(session: session), fontSize: 28, floating: true, dark: false, lineSpacing: 18, highlightColor: color)
         view.fit(viewport: scroll.contentSize)
         #expect(view.frame.height > oldHeight)
         #expect(view.string == original)
@@ -87,16 +87,47 @@ import OraloCore
         #expect(storage.attribute(.foregroundColor, at: cueStart, effectiveRange: nil) as? NSColor == color)
         let nextColor = HighlightColor(rgb: 0xC03970).nsColor
         let height = view.frame.height
-        view.update(session: session, fontSize: 28, floating: true, dark: false, lineSpacing: 18, highlightColor: nextColor)
+        view.update(.init(session: session), fontSize: 28, floating: true, dark: false, lineSpacing: 18, highlightColor: nextColor)
         view.fit(viewport: scroll.contentSize)
         #expect(storage.attribute(.foregroundColor, at: cueStart, effectiveRange: nil) as? NSColor == nextColor)
         #expect(view.frame.height == height)
         #expect(session.readingPosition == position)
         // Normal presentation keeps its independent spacing and palette.
-        view.update(session: session, fontSize: 40, floating: false, dark: false)
+        view.update(.init(session: session), fontSize: 40, floating: false, dark: false)
         view.fit(viewport: scroll.contentSize)
         #expect((storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing == 12)
         #expect(session.readingPosition == position)
+    }
+    @Test func readAloudScrollsAndPaintsTheSpokenCueWithoutRecognition() throws {
+        var document = ScriptDocument(text: "开场第一段。\n第二段会换行并且占用两行以上的空间。\n第三段继续。\n最后介绍 roadmap。")
+        try document.setPronunciation(Pronunciation(span: TextSpan((document.text as NSString).range(of: "roadmap")),
+            term: "roadmap", reading: "/ˈroʊdˌmæp/", kind: .ipa))
+        let snapshot = try document.snapshot()
+        let scroll = ReadingScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
+        let view = ReadingTextView(); scroll.documentView = view
+        let accent = HighlightColor(rgb: 0x16794F).nsColor
+        func show(_ position: ReadingCursor.Position) {
+            let content = MacReaderContent(snapshot: snapshot, position: position)
+            #expect(content.select == nil)
+            view.update(content, fontSize: 30, floating: false, dark: false, highlightColor: accent)
+            view.fit(viewport: scroll.contentSize)
+        }
+        show(.init(cueIndex: 0, characterCount: 2))
+        let storage = try #require(view.textStorage)
+        let firstOffset = scroll.contentView.bounds.minY
+        #expect(storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == accent)
+        show(.init(cueIndex: snapshot.cues.count - 1, characterCount: 4))
+        let lastStart = (view.string as NSString).range(of: "最后介绍").location
+        try #require(lastStart != NSNotFound)
+        #expect(scroll.contentView.bounds.minY > firstOffset + scroll.contentSize.height)
+        #expect(storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor != accent)
+        #expect(storage.attribute(.foregroundColor, at: lastStart, effectiveRange: nil) as? NSColor == accent)
+        #expect(storage.attribute(.underlineStyle, at: lastStart, effectiveRange: nil) == nil)
+        let ruby = try #require(view.layoutManager as? PronunciationLayoutManager)
+        #expect(ruby.readings.count == 1)
+        #expect(ruby.readings.first?.isAnchored(in: view.string) == true)
+        show(.init(cueIndex: 0, characterCount: 0))
+        #expect(abs(scroll.contentView.bounds.minY - firstOffset) < 1)
     }
     @Test func tallerSettingsStayOnScreenWithoutCoveringPrompt() {
         let screen = CGRect(x: 0, y: 40, width: 1440, height: 800)
@@ -127,4 +158,39 @@ import OraloCore
         }
     }
 
+}
+
+
+@MainActor struct HighlightColorIsolationTests {
+    @Test(arguments: [false, true])
+    func paletteDoesNotRecolorManuscriptOrTyping(dark: Bool) throws {
+        var document = ScriptDocument(text: "接下来完善 roadmap。\n继续夯实基础。")
+        let term = (document.text as NSString).range(of: "roadmap")
+        try document.setPronunciation(Pronunciation(span: TextSpan(term), term: "roadmap",
+            reading: "/ˈroʊdˌmæp/", kind: .ipa))
+        let view = ManuscriptTextView()
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        view.refresh(document, alignment: .center)
+        let storage = try #require(view.textStorage)
+        let ruby = try #require(view.layoutManager as? PronunciationLayoutManager)
+        let original = NSAttributedString(attributedString: storage)
+        let palette = NSColorPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        palette.isReleasedWhenClosed = false
+        defer { palette.close() }
+        for selection in [term, NSRange(location: 0, length: 0)] {
+            view.setSelectedRange(selection)
+            let typingColor = view.typingAttributes[.foregroundColor] as? NSColor
+            palette.color = .systemGreen
+            // NSColorPanel dispatches this to the text responder as well as its target.
+            view.changeColor(palette)
+            #expect(storage.isEqual(to: original))
+            #expect(view.typingAttributes[.foregroundColor] as? NSColor == typingColor)
+            #expect(view.selectedRange() == selection)
+            #expect(ruby.readings == document.pronunciations)
+        }
+        let reopened = ManuscriptTextView()
+        reopened.appearance = view.appearance
+        reopened.refresh(document, alignment: .center)
+        #expect(reopened.attributedString().isEqual(to: original))
+    }
 }

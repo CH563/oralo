@@ -56,7 +56,7 @@ struct EditorToolsView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if editor.document.pronunciations.isEmpty {
-                    ContentUnavailableView(MacCopy.text("先选一个词", "Choose a word first"), systemImage: "character.phonetic", description: Text(MacCopy.text("在备稿正文选中词语，右键添加拼音或音标。", "Select a word in Prepare and right-click to add pinyin or IPA.")))
+                    ContentUnavailableView(MacCopy.text("先选一个词", "Choose a word first"), systemImage: "character.phonetic", description: Text(MacCopy.text("在备稿正文中选中词语，右键添加注音。", "Select a word in Prepare and right-click to add a reading.")))
                 }
                 ForEach(editor.document.pronunciations) { value in
                     VStack(alignment: .leading, spacing: 12) {

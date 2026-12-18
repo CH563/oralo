@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Oralo はマイクを使い、話す内容に合わせて原稿に追従します。音声はデバイス内で処理し、保存しません。";
+"NSSpeechRecognitionUsageDescription" = "Oralo はデバイス上の音声認識で原稿の読む位置を見つけます。音声を認識サーバーへ送信しません。認識を使わず手動でも操作できます。";

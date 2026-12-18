@@ -28,6 +28,11 @@ final class ScriptEditorModel {
         writeGeneration = library.generation; libraryValidity = library.validity
     }
 
+    func receive(_ latest: ScriptDocument) {
+        guard !dirty, !saving, latest.id == document.id, latest.revision != document.revision else { return }
+        document = latest; history = []; error = nil
+    }
+
     func changeText(_ text: String) {
         guard text != document.text else { return }
         let record = Date().timeIntervalSince(lastTextEdit) > 1
@@ -115,7 +120,7 @@ final class ScriptEditorModel {
         while dirty {
             let snapshot = document, savedGeneration = generation
             do {
-                let saved = try await library.repository.save(snapshot, generation: writeGeneration)
+                let saved = try await library.repository.savePreservingEdits(snapshot, generation: writeGeneration)
                 library.accept(saved, validity: libraryValidity)
                 if generation == savedGeneration { document = saved; dirty = false }
                 else { document.adoptSaveMetadata(from: saved) }

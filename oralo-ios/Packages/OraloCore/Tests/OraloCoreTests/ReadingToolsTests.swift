@@ -36,6 +36,9 @@ struct ReadingToolsTests {
         #expect(zh.localeID == "zh-CN" && ScriptMetrics(text: zh.text).characters == 210)
         #expect(tw.localeID == "zh-CN" && ScriptMetrics(text: tw.text).characters == 208)
         #expect(tw.text.contains("品質") && !en.text.contains("大家好"))
+        for region in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant-HK", "zh_Hant_TW"] {
+            #expect(QuickScript.sample(localization: region) == tw)
+        }
         #expect(QuickScript.sample(localization: "fr") == en)
     }
     @Test func localEditsKeepSplitsPausesAndOtherReadings() throws {

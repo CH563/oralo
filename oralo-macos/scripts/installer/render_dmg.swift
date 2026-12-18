@@ -48,13 +48,13 @@ func drawScene(preview: Bool) {
     arrow.lineWidth = 2.5; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round
     indigo.setStroke(); arrow.stroke()
     text("拖入应用程序，接着讲。", NSRect(x: 28, y: 307, width: 564, height: 27), size: 18, weight: .medium, align: .center)
-    text("Drag into Applications, then open Oralo there.", NSRect(x: 28, y: 340, width: 564, height: 22), size: 12, color: muted, align: .center)
+    text("Drag Oralo Preview into Applications, then open it there.", NSRect(x: 28, y: 340, width: 564, height: 22), size: 12, color: muted, align: .center)
     text("macOS 15+ · Apple silicon & Intel · \(version)", NSRect(x: 28, y: 372, width: 564, height: 17), size: 10, color: muted, align: .center)
     text("TEST BUILD · 未公证测试版", NSRect(x: 28, y: 391, width: 564, height: 15), size: 9, color: muted, align: .center)
     if preview {
         image(appIcon, NSRect(x: 116, y: 150, width: 96, height: 96))
         image(NSWorkspace.shared.icon(forFile: "/Applications"), NSRect(x: 408, y: 150, width: 96, height: 96))
-        text("Oralo", NSRect(x: 90, y: 262, width: 148, height: 24), size: 13, align: .center)
+        text("Oralo Preview", NSRect(x: 90, y: 262, width: 148, height: 24), size: 13, align: .center)
         text("Applications", NSRect(x: 382, y: 262, width: 148, height: 24), size: 13, align: .center)
     }
 }

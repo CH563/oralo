@@ -1,0 +1,15 @@
+// Opt-in Mac App Store / TestFlight configuration. Local builds stay unchanged.
+#include "Distribution.xcconfig"
+
+ORALO_BUNDLE_ID = com.ch563.oralo
+MARKETING_VERSION = 1.1.0
+CURRENT_PROJECT_VERSION = 34
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = $(ORALO_SIGNING_IDENTITY)
+// Pass ORALO_PROFILE_NAME with the App Store provisioning profile.
+ARCHS = arm64 x86_64
+ONLY_ACTIVE_ARCH = NO
+INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO
+
+ORALO_ICLOUD_ENVIRONMENT = Production
+ORALO_APS_ENVIRONMENT = production

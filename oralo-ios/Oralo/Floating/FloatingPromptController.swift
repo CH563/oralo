@@ -82,7 +82,7 @@ import SwiftUI
         center.addObserver(self, selector: #selector(mediaReset), name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
     }
     deinit { NotificationCenter.default.removeObserver(self) }
-    private func t(_ zh: String, _ en: String) -> String { AppCopy.bilingual(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { AppCopy.bilingual(zh, en) }
 
     func prepare(_ saved: ScriptDocument, initialOffset: Int? = nil, validate: @escaping () -> Bool) {
         if document == saved, timeline != nil {
@@ -93,7 +93,7 @@ import SwiftUI
         end()
         self.validate = validate; document = saved; versionChanged = false; message = nil
         audioBufferCount = 0; diagnosticEvents = []
-        let timeline = FloatingReadingTimeline(document: saved, chineseRate: preferences.chineseRate, englishRate: preferences.englishRate)
+        let timeline = FloatingReadingTimeline(document: saved, chineseRate: preferences.chineseRate, englishRate: preferences.englishRate, japaneseRate: ReadingPreferencesStore.shared.value.japaneseCharactersPerMinute, koreanRate: ReadingPreferencesStore.shared.value.koreanSyllablesPerMinute)
         self.timeline = timeline; progress = FloatingReadingProgress()
         if let initialOffset { progress.seek(offset: initialOffset, timeline: timeline) }
         else if let checkpoint = checkpoints[saved.id.uuidString] {
@@ -312,6 +312,10 @@ import SwiftUI
         case .script(let id):
             if document?.id == id { end(save: false) }
             checkpoints[id.uuidString] = nil; writePositions()
+        case .scripts(let ids):
+            if let id = document?.id, ids.contains(id) { end(save: false) }
+            for id in ids { checkpoints[id.uuidString] = nil }
+            writePositions()
         case .rehearsals: break
         }
     }

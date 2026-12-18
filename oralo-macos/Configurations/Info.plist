@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>OraloCloudEnvironment</key><string>$(ORALO_ICLOUD_ENVIRONMENT)</string>
+    <key>OraloCloudContainerIdentifier</key><string>$(ORALO_CLOUD_CONTAINER)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Oralo</string>
 	<key>CFBundleIconFile</key>
@@ -11,6 +13,8 @@
 		<string>en</string>
 		<string>zh-Hans</string>
 		<string>zh-Hant</string>
+		<string>ja</string>
+		<string>ko</string>
 	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>

@@ -6,7 +6,7 @@ struct FloatingPromptView: View {
     @Bindable var controller: FloatingPromptController
     @Environment(\.dismiss) private var dismiss
     @State private var choosingPassage = false
-    private func t(_ zh: String, _ en: String) -> String { AppCopy.bilingual(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { AppCopy.bilingual(zh, en) }
     private var currentPassage: String {
         guard let document = controller.document else { return "" }
         return document.segmentSpans().last(where: { $0.1.location <= controller.offset })
@@ -130,10 +130,11 @@ struct FloatingPromptView: View {
     @ViewBuilder private func previewControls(singleLine: Bool) -> some View {
         Button(controller.mode == .voice
                ? (controller.voiceState == .preparing ? t("取消准备", "Cancel preparation") : controller.isPlaying ? t("暂停跟随", "Pause following") : t("试试语音跟随", "Try voice following"))
-               : (controller.isPlaying ? t("暂停预览", "Pause preview") : t("预览滚动", "Preview scrolling")), systemImage: controller.isPlaying ? "pause.fill" : controller.mode == .voice ? "mic" : "play.fill") {
+               : (controller.isPlaying ? t("暂停预览", "Pause preview") : t("预览滚动", "Preview scrolling")),
+               systemImage: controller.voiceState == .preparing ? "xmark" : controller.isPlaying ? "pause.fill" : controller.mode == .voice ? "mic" : "play.fill") {
             controller.togglePreview()
-        }.fixedSize(horizontal: singleLine, vertical: true)
-            .frame(minHeight: 44)
+        }.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.large)
+            .frame(minWidth: 44, minHeight: 44)
             .disabled(controller.hasEnded || controller.document == nil || controller.isOpen)
             .accessibilityIdentifier("floating-preview-play")
         Button(t("选择起点", "Choose passage"), systemImage: "text.line.first.and.arrowtriangle.forward") {

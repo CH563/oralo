@@ -1,3 +1,4 @@
+import OraloServices
 import AppKit
 import Foundation
 import Observation
@@ -17,6 +18,7 @@ enum PromptMode: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class MacSpeechSession {
     let snapshot: ScriptSnapshot
+    let windowTitle: String
     let recorder: RehearsalRecorder?
     private(set) var mode: PromptMode
     private(set) var playing = false
@@ -52,11 +54,12 @@ final class MacSpeechSession {
     init(snapshot: ScriptSnapshot, document: ScriptDocument? = nil, mode: PromptMode = .voice,
          preferences: MacPreferences? = nil, recorder: RehearsalRecorder? = nil) throws {
         self.snapshot = snapshot; self.mode = mode; self.recorder = recorder
+        windowTitle = document?.libraryTitle ?? snapshot.title
         let document = document ?? ScriptDocument(text: snapshot.cues.map(\.text).joined(separator: "\n"))
-        paceTimeline = FloatingReadingTimeline(document: document, chineseRate: preferences?.chineseRate ?? 240, englishRate: preferences?.englishRate ?? 140)
+        paceTimeline = FloatingReadingTimeline(document: document, chineseRate: preferences?.chineseRate ?? 240, englishRate: preferences?.englishRate ?? 140, japaneseRate: preferences?.japaneseRate ?? 320, koreanRate: preferences?.koreanRate ?? 280)
         spans = document.segmentSpans()
         fixedSpeed = preferences?.fixedSpeed ?? 1
-        follower = try FollowEngine(cues: snapshot.cues)
+        follower = try FollowEngine(cues: snapshot.cues, localeID: snapshot.localeID)
         sleepTask = Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.willSleepNotification) {
                 guard let self, !Task.isCancelled else { return }
@@ -110,8 +113,9 @@ final class MacSpeechSession {
         }
         if !paceProgress.isPlaying { pause() }
     }
-    func start(downloadModels: Bool = false) {
+    func start(downloadModels: Bool = true) {
         guard !busy else { return }
+        SpeechAudioCoordinator.shared.claim(self) { [weak self] in self?.pause() }
         error = nil; needsModel = false
         if mode != .voice { startWithoutMicrophone(); return }
         #if DEBUG

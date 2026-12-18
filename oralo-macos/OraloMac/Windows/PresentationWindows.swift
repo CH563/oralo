@@ -1,13 +1,60 @@
 import AppKit
+import OraloCore
+import OraloServices
 import SwiftUI
 import Observation
+
+/// A preview owns a fixed copy of the manuscript, with no microphone or recorder.
+@MainActor @Observable
+final class ReadAloudPreview {
+    let document: ScriptDocument
+    let selection: NSRange
+    let layout: ScriptReadAloudLayout
+    let player = ScriptReadAloud()
+    private(set) var position = ReadingCursor.Position(cueIndex: 0, characterCount: 0)
+
+    init(document: ScriptDocument, selection: NSRange) {
+        self.document = document
+        self.selection = selection
+        layout = ScriptReadAloudLayout(document: document)
+    }
+
+    var active: Bool { player.state == .playing || player.state == .paused }
+    func updatePosition() {
+        if player.state == .stopped { position = .init(cueIndex: 0, characterCount: 0) }
+        else if let range = player.highlight, let next = layout.position(for: range) { position = next }
+    }
+    func play(_ scope: ScriptReadAloudPlan.Scope) {
+        player.play(text: document.text, localeID: document.localeID, scope: scope)
+    }
+    func toggle() {
+        switch player.state {
+        case .playing: player.pause()
+        case .paused: player.resume()
+        case .stopped, .finished: play(.whole)
+        }
+    }
+}
+
+enum PresentationMode {
+    case live(MacSpeechSession)
+    case preview(ReadAloudPreview)
+}
 
 @MainActor @Observable
 final class PresentationWindows: NSObject, NSWindowDelegate {
     var onFinished: ((RehearsalRecorder) -> Void)?
     private(set) var closingTask: Task<Void, Never>?
     private(set) var lastRecorder: RehearsalRecorder?
-    private(set) var session: MacSpeechSession?
+    private(set) var mode: PresentationMode?
+    var session: MacSpeechSession? {
+        if case .live(let session) = mode { return session }
+        return nil
+    }
+    var preview: ReadAloudPreview? {
+        if case .preview(let preview) = mode { return preview }
+        return nil
+    }
     private(set) var floatingVisible = false
     private(set) var floatingSettingsVisible = false
     let preferences: MacPreferences
@@ -15,7 +62,7 @@ final class PresentationWindows: NSObject, NSWindowDelegate {
     var sizePreset: FloatingSizePreset? {
         FloatingSizePreset.allCases.first { abs($0.size.width - floatingFrame.width) < 1 && abs($0.size.height - floatingFrame.height) < 1 }
     }
-    @ObservationIgnored private var readerWindow: NSWindow?
+    @ObservationIgnored private(set) var readerWindow: NSWindow?
     @ObservationIgnored private var panel: PromptPanel?
     @ObservationIgnored private var settingsPanel: PromptPanel?
     @ObservationIgnored private var switching = false
@@ -29,28 +76,47 @@ final class PresentationWindows: NSObject, NSWindowDelegate {
             }
     }
     func begin(_ session: MacSpeechSession, floating: Bool) {
-        guard self.session == nil, closingTask == nil else { return }
-        self.session = session
+        guard mode == nil, closingTask == nil else { return }
+        mode = .live(session)
         session.compatibility = preferences.compatibility
         if floating { showFloating() } else { showReader() }
         session.start()
     }
-    func showReader() {
-        guard let session else { return }
+    func readAloud(_ document: ScriptDocument, selection: NSRange) {
+        guard session == nil, closingTask == nil, !document.segments.isEmpty else { return }
+        if let preview, preview.document == document, preview.selection == selection {
+            showReader()
+            return
+        }
+        preview?.player.stop()
+        mode = .preview(ReadAloudPreview(document: document, selection: selection))
+        // Refresh changed text in place, preserving the user's window size and display.
+        presentReader(replaceContent: true)
+    }
+    func showReader() { presentReader(replaceContent: false) }
+    private func presentReader(replaceContent: Bool) {
+        guard let mode else { return }
         hideFloatingSettings()
         switching = true; panel?.orderOut(nil); floatingVisible = false; switching = false
+        let needsContent = readerWindow == nil || replaceContent
         if readerWindow == nil {
             let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1040, height: 720),
                 styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-            window.title = session.snapshot.title
             window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
             window.isReleasedWhenClosed = false; window.delegate = self
             window.minSize = CGSize(width: 600, height: 420)
             window.identifier = NSUserInterfaceItemIdentifier("presentation-window")
             window.setAccessibilityIdentifier("presentation-window")
-            window.contentView = NSHostingView(rootView: PresentationView(session: session, windows: self))
             window.center(); readerWindow = window
         }
+        if let window = readerWindow, needsContent {
+            switch mode {
+            case .live(let session): window.title = session.windowTitle
+            case .preview(let preview): window.title = preview.document.libraryTitle
+            }
+            window.contentView = NSHostingView(rootView: PresentationView(mode: mode, windows: self))
+        }
+        if readerWindow?.isMiniaturized == true { readerWindow?.deminiaturize(nil) }
         readerWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -66,7 +132,7 @@ final class PresentationWindows: NSObject, NSWindowDelegate {
             window.standardWindowButton(.miniaturizeButton)?.isHidden = true
             window.standardWindowButton(.zoomButton)?.isHidden = true
             window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true
-            window.level = .floating; window.isFloatingPanel = true; window.hidesOnDeactivate = false
+            window.isFloatingPanel = true; window.level = PromptPanel.presentationLevel; window.hidesOnDeactivate = false
             window.becomesKeyOnlyIfNeeded = true; window.isReleasedWhenClosed = false
             window.acceptsMouseMovedEvents = true
             window.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]
@@ -98,7 +164,7 @@ final class PresentationWindows: NSObject, NSWindowDelegate {
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true
-        window.level = .floating; window.isFloatingPanel = true; window.hidesOnDeactivate = false
+        window.isFloatingPanel = true; window.level = PromptPanel.presentationLevel; window.hidesOnDeactivate = false
         window.becomesKeyOnlyIfNeeded = true; window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]
         window.identifier = NSUserInterfaceItemIdentifier("floating-settings-window")
@@ -145,14 +211,19 @@ final class PresentationWindows: NSObject, NSWindowDelegate {
     func discardFinishedRecorder() { if session == nil, closingTask == nil { lastRecorder = nil } }
     func finish() { end(completed: true, review: true) }
     func end(completed: Bool, review: Bool) {
-        guard let ending = session else { return }
-        ending.end(); session = nil
-        if let recorder = ending.recorder {
-            lastRecorder = recorder
-            closingTask = Task { [weak self] in
-                await recorder.finish(completed: completed)
-                self?.closingTask = nil
-                if review { self?.onFinished?(recorder) }
+        guard let mode else { return }
+        self.mode = nil
+        switch mode {
+        case .preview(let preview): preview.player.stop()
+        case .live(let ending):
+            ending.end()
+            if let recorder = ending.recorder {
+                lastRecorder = recorder
+                closingTask = Task { [weak self] in
+                    await recorder.finish(completed: completed)
+                    self?.closingTask = nil
+                    if review { self?.onFinished?(recorder) }
+                }
             }
         }
         switching = true
@@ -160,6 +231,9 @@ final class PresentationWindows: NSObject, NSWindowDelegate {
         readerWindow?.close(); readerWindow = nil
         panel?.close(); panel = nil
         switching = false; floatingVisible = false
+    }
+    func windowDidMiniaturize(_ notification: Notification) {
+        if notification.object as? NSWindow === readerWindow { preview?.player.pause() }
     }
     func windowWillClose(_ notification: Notification) {
         guard !switching else { return }
@@ -192,6 +266,10 @@ final class PresentationWindows: NSObject, NSWindowDelegate {
 }
 
 final class PromptPanel: NSPanel {
+    // Keynote's slideshow uses a level above ordinary floating palettes. The
+    // utility level keeps prompting above the show but below system menus.
+    // Set it AFTER isFloatingPanel, which resets NSPanel to the floating level.
+    static let presentationLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.utilityWindow)))
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) {

@@ -1,3 +1,5 @@
+import AppKit
+import OraloServices
 import AVFoundation
 import SwiftUI
 import OraloCore
@@ -13,7 +15,8 @@ struct ReadingSelection: Identifiable {
     var error: String?
     func play(term: String, kind: Pronunciation.Kind) {
         stop(); error = nil
-        guard let voice = AVSpeechSynthesisVoice(language: kind == .pinyin ? "zh-CN" : "en-US") else {
+        SpeechAudioCoordinator.shared.claim(self) { [weak self] in self?.stop() }
+        guard let voice = AVSpeechSynthesisVoice(language: kind.language.rawValue) else {
             error = MacCopy.text("此语言的系统语音不可用，仍可保存注音。", "The system voice is unavailable. You can still save the reading."); return
         }
         let utterance = AVSpeechUtterance(string: term)
@@ -25,65 +28,179 @@ struct ReadingSelection: Identifiable {
 
 struct ReadingSheet: View {
     let editor: ScriptEditorModel
-    let selection: ReadingSelection
-    var willPlay: () -> Void = {}
-    var didSave: (Pronunciation) -> Void = { _ in }
+    let willPlay: () -> Void
+    let didSave: (Pronunciation) -> Void
+    private let existing: Pronunciation?
+    private let range: NSRange
+    private let selectionID: UUID
+    private let term: String
     @Environment(\.dismiss) private var dismiss
-    @State private var reading = ""
+    @Environment(\.colorScheme) private var scheme
+    @State private var kind: Pronunciation.Kind
     @State private var reference: PronunciationReference?
+    @State private var selectedReading: String?
+    @State private var showInPresentation: Bool
     @State private var player = MacPronunciationPlayer()
     @State private var error: String?
     @State private var saving = false
-    @State private var showInPresentation = true
-    private var existing: Pronunciation? { selection.replacing ?? editor.document.pronunciation(at: selection.range) }
-    private var range: NSRange { selection.replacing != nil ? selection.range : (existing?.span?.nsRange ?? selection.range) }
-    private var term: String { (try? editor.document.pronunciationSelection(range)) ?? "" }
-    private var kind: Pronunciation.Kind { PronunciationCopy.kind(for: term) }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(MacCopy.text("读音辅助", "Pronunciation")).font(.title2.bold())
-            Text(term).font(.title.bold())
-            TextField(kind == .pinyin ? MacCopy.text("中文拼音", "Pinyin") : "IPA", text: $reading)
-                .textFieldStyle(.roundedBorder).accessibilityIdentifier("pronunciation-field")
-            HStack {
-                Button(MacCopy.text("试听原词", "Listen to word"), systemImage: "speaker.wave.2") { willPlay(); player.play(term: term, kind: kind) }
-                    .accessibilityIdentifier("pronunciation-listen")
-                Text(MacCopy.text("系统朗读原词；手工注音不改变合成发音。", "System voice reads the word; custom notation does not change synthesis."))
-                    .font(.caption).foregroundStyle(.secondary)
+
+    init(editor: ScriptEditorModel, selection: ReadingSelection, willPlay: @escaping () -> Void = {},
+         didSave: @escaping (Pronunciation) -> Void = { _ in }) {
+        self.editor = editor
+        self.willPlay = willPlay
+        self.didSave = didSave
+        let saved = selection.replacing ?? editor.document.pronunciation(at: selection.range)
+        existing = saved
+        selectionID = selection.id
+        let target = selection.replacing != nil ? selection.range : (saved?.span?.nsRange ?? selection.range)
+        range = target
+        term = (try? editor.document.pronunciationSelection(target)) ?? ""
+        _kind = State(initialValue: saved?.kind ?? .suggested(for: term, language: editor.document.language))
+        _showInPresentation = State(initialValue: saved?.showInPresentation ?? true)
+    }
+
+    // Read directly from the saved occurrence and dictionary. No field or focus
+    // changes can replace an arriving suggestion with an empty editing buffer.
+    private var choices: [String] {
+        var options: [String] = []
+        if let existing, existing.kind == kind {
+            options.append(existing.reading)
+            if let original = existing.referenceReading { options.append(original) }
+        }
+        if let reference, reference.kind == kind { options += reference.candidates }
+        return options.reduce(into: []) { result, value in
+            let hint = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !hint.isEmpty, hint.count <= 80, !hint.contains(where: { $0.isNewline }), !result.contains(hint) {
+                result.append(hint)
             }
-            Toggle(MacCopy.text("演讲时显示注音", "Show reading while speaking"), isOn: $showInPresentation)
-            if let reference { Text(reference.source).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+
+    private var preview: Pronunciation? {
+        guard !term.isEmpty, let reading = selectedReading ?? choices.first else { return nil }
+        let saved = existing.flatMap { $0.kind == kind && $0.reading == reading ? $0 : nil }
+        return Pronunciation(id: existing?.id ?? selectionID, span: TextSpan(range), term: term,
+                             reading: reading, kind: kind,
+                             referenceReading: saved == nil ? reading : saved?.referenceReading,
+                             source: saved?.source ?? reference?.source ?? "manual",
+                             showInPresentation: showInPresentation, context: contextText)
+    }
+
+    var body: some View {
+        let value = preview
+        VStack(spacing: 18) {
+            HStack {
+                Text(MacCopy.text("读音辅助", "Pronunciation")).font(.title2.bold())
+                Spacer()
+                Picker(MacCopy.text("读音", "Pronunciation"), selection: Binding(get: { kind }, set: { next in
+                    guard next != kind else { return }
+                    player.stop()
+                    player.error = nil
+                    selectedReading = nil
+                    reference = nil
+                    kind = next
+                })) {
+                    ForEach(Pronunciation.Kind.allCases, id: \.self) { option in
+                        Text(PronunciationCopy.label(option)).tag(option)
+                    }
+                }
+                .labelsHidden().fixedSize().accessibilityIdentifier("pronunciation-kind")
+            }
+            VStack(spacing: 10) {
+                HStack(spacing: 16) {
+                    if let value {
+                        PronunciationPreview(value: value)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Text(verbatim: term))
+                            .accessibilityValue(Text(verbatim: value.reading))
+                            .accessibilityIdentifier("pronunciation-preview")
+                    } else {
+                        VStack(spacing: 6) {
+                            if reference == nil {
+                                ProgressView().controlSize(.small)
+                                    .accessibilityLabel(MacCopy.text("查找中…", "Looking up…"))
+                            } else {
+                                Text(MacCopy.text("未找到读音", "No reading found")).foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("pronunciation-no-match")
+                            }
+                            Text(term).font(.title.bold()).multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    listenButton
+                }
+                if choices.count > 1 {
+                    Menu(MacCopy.text("选择其他读法", "Other pronunciations")) {
+                        ForEach(choices, id: \.self) { option in
+                            Button { selectedReading = option } label: {
+                                if option == value?.reading { Label(option, systemImage: "checkmark") }
+                                else { Text(verbatim: option) }
+                            }
+                        }
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityIdentifier("pronunciation-candidates")
+                } else if reference != nil && value == nil {
+                    Text(MacCopy.text("请切换语言或缩短选词范围。", "Try a different language or a shorter selection."))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 108)
             if let message = error ?? player.error { Text(message).foregroundStyle(.red).font(.callout) }
             HStack {
+                Toggle(MacCopy.text("演讲时显示注音", "Show reading while speaking"), isOn: $showInPresentation)
+                    .accessibilityIdentifier("pronunciation-show")
+                Spacer()
                 if let existing {
-                    Button(MacCopy.text("移除注音", "Remove reading"), role: .destructive) {
+                    Button(role: .destructive) {
                         editor.change { $0.removePronunciation(existing.id) }
                         saveAndClose()
-                    }.disabled(saving)
+                    } label: { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .help(MacCopy.text("移除注音", "Remove reading"))
+                    .accessibilityLabel(MacCopy.text("移除注音", "Remove reading"))
+                    .accessibilityIdentifier("pronunciation-remove")
                 }
-                Spacer()
                 Button(MacCopy.text("取消", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(MacCopy.text("保存", "Save")) {
-                    let value = Pronunciation(id: existing?.id ?? UUID(), span: TextSpan(range), term: term,
-                        reading: reading, kind: kind, referenceReading: reference?.candidates.first,
-                        source: reference?.source ?? "manual", showInPresentation: showInPresentation, context: contextText)
+                    guard let value else { return }
                     saving = true
                     Task {
                         if await editor.savePronunciation(value) { editor.reattachingReading = nil; didSave(value); dismiss() }
                         else { error = editor.actionError ?? editor.error }
                         saving = false
                     }
-                }.oraloActionStyle(prominent: true).disabled(reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)
+                }.buttonStyle(.borderedProminent).tint(MacStyle.accent).disabled(value == nil)
                     .keyboardShortcut(.defaultAction).accessibilityIdentifier("pronunciation-save")
             }
         }
-        .padding(28).frame(width: 500).tint(MacStyle.accent).oraloActionStyle()
-        .task {
+        .padding(24).frame(width: 500)
+        .disabled(saving)
+        .task(id: kind) {
             let result = await PronunciationLookup.shared.reference(for: term, kind: kind)
-            showInPresentation = existing?.showInPresentation ?? true
-            reference = result; reading = existing?.reading ?? result.candidates.first ?? ""
+            guard !Task.isCancelled, result.kind == kind else { return }
+            reference = result
         }
         .onDisappear { player.stop() }
+    }
+
+    private var listenButton: some View {
+        let color = scheme == .dark ? Color(red: 0.74, green: 0.72, blue: 1) : MacStyle.accent
+        return Button {
+            willPlay()
+            player.play(term: term, kind: kind)
+        } label: {
+            Image(systemName: "speaker.wave.2.fill")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(color)
+                .frame(width: 38, height: 38)
+                .background(color.opacity(scheme == .dark ? 0.18 : 0.10), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain).fixedSize()
+        .accessibilityLabel(MacCopy.text("试听原词", "Listen to word"))
+        .help(MacCopy.text("试听原词", "Listen to word"))
+        .accessibilityIdentifier("pronunciation-listen")
     }
     private var contextText: String {
         let text = editor.document.text
@@ -98,5 +215,51 @@ struct ReadingSheet: View {
             if await editor.flush() { dismiss() } else { error = editor.error }
             saving = false
         }
+    }
+}
+
+/// Use the manuscript's own ruby layout, including spacing for wide IPA and
+/// wrapping at large selections. Only the selected word is in the text storage.
+private struct PronunciationPreview: NSViewRepresentable {
+    let value: Pronunciation
+    private let maxWidth: CGFloat = 380
+
+    func makeNSView(context: Context) -> NSTextView {
+        let storage = NSTextStorage()
+        let ruby = PronunciationLayoutManager()
+        storage.addLayoutManager(ruby)
+        let container = NSTextContainer(containerSize: NSSize(width: maxWidth, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = false
+        ruby.addTextContainer(container)
+        let view = NSTextView(frame: .zero, textContainer: container)
+        view.isEditable = false
+        view.isSelectable = false
+        view.drawsBackground = false
+        view.isHorizontallyResizable = false
+        view.isVerticallyResizable = false
+        return view
+    }
+
+    func updateNSView(_ view: NSTextView, context: Context) {
+        guard let ruby = view.layoutManager as? PronunciationLayoutManager else { return }
+        var local = value
+        local.span = TextSpan(NSRange(location: 0, length: value.term.utf16.count))
+        let font = NSFont.systemFont(ofSize: 34, weight: .semibold)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byCharWrapping
+        let word = NSMutableAttributedString(string: value.term, attributes: [
+            .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph
+        ])
+        ruby.configure([local], in: word, font: font, width: maxWidth)
+        view.textStorage?.setAttributedString(word)
+        view.textContainer?.containerSize.width = min(maxWidth, ceil(word.size().width) + 8)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        guard let container = nsView.textContainer, let manager = nsView.layoutManager else { return nil }
+        manager.ensureLayout(for: container)
+        return CGSize(width: container.containerSize.width, height: ceil(manager.usedRect(for: container).height) + 2)
     }
 }

@@ -23,6 +23,8 @@ final class MacPreferences {
     var defaultLocale: String { didSet { defaults.set(defaultLocale, forKey: "mac.defaultLocale") } }
     var followsVoice: Bool { didSet { defaults.set(followsVoice, forKey: "mac.followsVoice") } }
     var chineseRate: Double { didSet { defaults.set(chineseRate, forKey: "mac.chineseRate") } }
+    var japaneseRate: Double { didSet { defaults.set(japaneseRate, forKey: "mac.japaneseRate") } }
+    var koreanRate: Double { didSet { defaults.set(koreanRate, forKey: "mac.koreanRate") } }
     var englishRate: Double { didSet { defaults.set(englishRate, forKey: "mac.englishRate") } }
     var startingMode: PromptMode { didSet { defaults.set(startingMode.rawValue, forKey: "mac.startingMode") } }
     var floatingMode: PromptMode { didSet { defaults.set(floatingMode.rawValue, forKey: "mac.floatingMode") } }
@@ -30,11 +32,13 @@ final class MacPreferences {
     @ObservationIgnored let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let language = defaults.string(forKey: "mac.defaultLocale") ?? (MacCopy.chinese ? "zh-CN" : "en-US")
-        defaultLocale = ["zh-CN", "en-US"].contains(language) ? language : "en-US"
+        let language = defaults.string(forKey: "mac.defaultLocale") ?? QuickScript.sample(localization: MacCopy.sampleLanguage).localeID
+        defaultLocale = ScriptLanguage(localeID: language)?.rawValue ?? "en-US"
         let savedVoiceDefault = defaults.object(forKey: "mac.followsVoice") as? Bool ?? true
         followsVoice = savedVoiceDefault
         chineseRate = (defaults.object(forKey: "mac.chineseRate") as? Double ?? 240).clamped(to: 160...320)
+        japaneseRate = (defaults.object(forKey: "mac.japaneseRate") as? Double ?? 320).clamped(to: 160...600)
+        koreanRate = (defaults.object(forKey: "mac.koreanRate") as? Double ?? 280).clamped(to: 140...500)
         englishRate = (defaults.object(forKey: "mac.englishRate") as? Double ?? 140).clamped(to: 100...220)
         startingMode = PromptMode(rawValue: defaults.string(forKey: "mac.startingMode") ?? (savedVoiceDefault ? "voice" : "manual")) ?? .voice
         floatingMode = PromptMode(rawValue: defaults.string(forKey: "mac.floatingMode") ?? "voice") ?? .voice
@@ -55,13 +59,13 @@ final class MacPreferences {
         colorPanelMode = (0...7).contains(savedColorMode) ? savedColorMode : 6
         transparency = (defaults.object(forKey: "mac.transparency") as? Double ?? 0.35).clamped(to: 0...0.80)
     }
-    var estimates: ReadingPreferences { ReadingPreferences(chineseCharactersPerMinute: chineseRate, englishWordsPerMinute: englishRate) }
+    var estimates: ReadingPreferences { ReadingPreferences(chineseCharactersPerMinute: chineseRate, englishWordsPerMinute: englishRate, japaneseCharactersPerMinute: japaneseRate, koreanSyllablesPerMinute: koreanRate) }
     func resetReading() {
         fontSize = 40; lineSpacing = 12; floatingFontSize = 28; floatingLineSpacing = 5
         floatingHighlight = .indigo; floatingCustomHighlight = HighlightColor(rgb: 0x5056F5)
         transparency = 0.35; mirror = false; compatibility = false; textAlignment = .left
-        followsVoice = true; defaultLocale = MacCopy.chinese ? "zh-CN" : "en-US"
-        chineseRate = 240; englishRate = 140; fixedSpeed = 1; startingMode = .voice; floatingMode = .voice; colorPanelMode = 6
+        followsVoice = true; defaultLocale = QuickScript.sample(localization: MacCopy.sampleLanguage).localeID
+        chineseRate = 240; englishRate = 140; japaneseRate = 320; koreanRate = 280; fixedSpeed = 1; startingMode = .voice; floatingMode = .voice; colorPanelMode = 6
         defaults.removeObject(forKey: "mac.floatingFrame")
     }
     func resetAll() {

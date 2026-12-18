@@ -118,6 +118,46 @@ struct LocalDataRemovalTests {
         _ = try await scripts.save(ScriptDocument(text: "A fresh talk."), generation: current)
         #expect(try await scripts.load().documents.count == 1)
     }
+    @Test func batchRemovalResumesBothArchivesAndKeepsCloudDeletions() async throws {
+        let dir = directory(); defer { try? FileManager.default.removeItem(at: dir) }
+        let scripts = ScriptLibraryRepository(directory: dir)
+        let rehearsalDir = dir.appendingPathComponent("Rehearsals")
+        let fail = Mutex(false)
+        let rehearsals = RehearsalRepository(directory: rehearsalDir) { data, url in
+            if fail.withLock({ $0 }), url.lastPathComponent == "rehearsals.json" { throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: url, options: .atomic)
+        }
+        let first = try await scripts.save(ScriptDocument(text: "First private script."))
+        let second = try await scripts.save(ScriptDocument(text: "Second private script."))
+        let kept = try await scripts.save(ScriptDocument(text: "Keep this script."))
+        for doc in [first, second, kept] {
+            try await rehearsals.save(record(doc), snapshot: RehearsalSnapshot(document: doc))
+        }
+        _ = try await scripts.enableSync(accountID: "batch-test")
+        let staleGeneration = await scripts.generation()
+        let removal = LocalDataRemoval(directory: dir, scripts: scripts, rehearsals: rehearsals)
+        let ids: Set<UUID> = [first.id, second.id]
+        fail.withLock { $0 = true }
+        await #expect(throws: CocoaError.self) { try await removal.prepare(.scripts(ids)) }
+        #expect(try await removal.pending() == .scripts(ids))
+        await #expect(throws: LocalDataError.self) { try await scripts.save(first, generation: staleGeneration) }
+
+        let reopenedScripts = ScriptLibraryRepository(directory: dir)
+        let reopenedRehearsals = RehearsalRepository(directory: rehearsalDir)
+        let reopened = LocalDataRemoval(directory: dir, scripts: reopenedScripts, rehearsals: reopenedRehearsals)
+        try await reopened.prepare(try #require(await reopened.pending()))
+        try await reopened.finish()
+        #expect(try await reopened.pending() == nil)
+        #expect(try await reopenedScripts.load().documents == [kept])
+        let history = try await reopenedRehearsals.load().archive
+        #expect(history.records.map(\.scriptID) == [kept.id])
+        #expect(history.snapshots == [RehearsalSnapshot(document: kept)])
+        let metadata = try await reopenedScripts.syncMetadata()
+        #expect(Set(metadata.entries.filter { $0.isDeleted && $0.needsUpload }.map(\.scriptID)) == ids)
+        // Backup recovery must not restore either removed manuscript.
+        try Data("broken".utf8).write(to: dir.appendingPathComponent("library.json"))
+        #expect(try await ScriptLibraryRepository(directory: dir).load().documents == [kept])
+    }
     @Test func normalizedPreferencesRoundTripAndRejectInvalidValues() throws {
         var value = ReadingPreferences(fontSize: 1000, appearance: .dark, followsVoice: false, localeID: "en-US")
         #expect(value.fontSize == 48)

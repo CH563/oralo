@@ -19,24 +19,19 @@ struct SpeechPrototypeView: View {
     private let recorder: RehearsalRecorder?
     private let onFinish: (() -> Void)?
     private var usingManual: Bool { startMode == .manual || switchedToManual }
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
     private let title: String
     private let pauseAfter: Set<UUID>
     private let pronunciations: [UUID: [Pronunciation]]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    private var horizontalControls: Bool { verticalSizeClass == .compact || UIDevice.current.userInterfaceIdiom == .pad }
-    @ScaledMetric(relativeTo: .largeTitle) private var readingSize: CGFloat = 32
 
     init(model: SpeechPrototypeModel = SpeechPrototypeModel(), startMode: StartMode? = nil,
          title: String = "Oralo", pauseAfter: Set<UUID> = [], pronunciations: [UUID: [Pronunciation]] = [:],
          recorder: RehearsalRecorder? = nil, onFinish: (() -> Void)? = nil) {
         let preferences = ReadingPreferencesStore.shared.value
         readingPreferences = preferences
-        _readingSize = ScaledMetric(wrappedValue: CGFloat(preferences.fontSize), relativeTo: .largeTitle)
         _model = State(initialValue: model)
         _isPresenting = State(initialValue: startMode != nil)
         self.startMode = startMode; self.title = title; self.pauseAfter = pauseAfter
@@ -218,24 +213,16 @@ struct SpeechPrototypeView: View {
     }
 
     private var script: some View {
-        ScriptReader(cues: model.follower.cues,
-                     recognizedIndex: model.currentIndex,
-                     confirmedCharacters: model.follower.reading.confirmedCharacterCount,
-                     position: model.readingPosition,
-                     fontSize: readingSize,
-                     presenting: isPresenting,
-                     controlsVisible: controlsVisible,
-                     reduceMotion: reduceMotion,
-                     pauseAfter: pauseAfter,
-                     pronunciations: replayPronunciations.isEmpty ? pronunciations : replayPronunciations,
-                     select: {
-                         selectCue($0, reason: .selection)
-                         UIApplication.shared.isIdleTimerDisabled = isPresenting && !manualPaused
-                     },
-                     revealControls: { controlsVisible = true })
-            .scaleEffect(x: ReadingPreferencesStore.shared.value.mirrorsText ? -1 : 1, y: 1)
-            .frame(maxWidth: 960)
-            .frame(maxWidth: .infinity)
+        PresentationScript(cues: model.follower.cues,
+                           confirmed: .init(cueIndex: model.currentIndex, characterCount: model.follower.reading.confirmedCharacterCount),
+                           position: model.readingPosition,
+                           pauseAfter: pauseAfter,
+                           pronunciations: replayPronunciations.isEmpty ? pronunciations : replayPronunciations,
+                           presenting: isPresenting, controlsVisible: controlsVisible,
+                           select: {
+                               selectCue($0, reason: .selection)
+                               UIApplication.shared.isIdleTimerDisabled = isPresenting && !manualPaused
+                           }, revealControls: { controlsVisible = true })
             .contentShape(.rect)
             .onTapGesture { if isPresenting && !controlsVisible { controlsVisible = true } }
     }
@@ -310,10 +297,11 @@ struct SpeechPrototypeView: View {
         if isPresenting {
             OraloGlassGroup {
                 HStack(spacing: 6) {
-                    OraloAction(title: "Back", symbol: "backward.end", compact: dynamicTypeSize.isAccessibilitySize, horizontal: horizontalControls) { move(-1) }
+                    OraloAction(title: "Back", symbol: "backward.end", compact: true) { move(-1) }
                         .disabled(model.currentIndex == 0).accessibilityIdentifier("previous-cue")
                     OraloAction(title: usingManual ? (manualPaused ? "Resume" : "Pause") : (model.busy ? (model.isPreparing ? "Cancel" : "Pause") : "Resume"),
-                                symbol: usingManual ? (manualPaused ? "play.fill" : "pause.fill") : (model.busy ? "pause.fill" : "mic.fill"), prominent: true, compact: dynamicTypeSize.isAccessibilitySize, horizontal: horizontalControls) {
+                                symbol: usingManual ? (manualPaused ? "play.fill" : "pause.fill") : (model.isPreparing ? "xmark" : model.busy ? "pause.fill" : "mic.fill"),
+                                prominent: true, compact: true) {
                         if usingManual {
                             manualPaused.toggle()
                             if manualPaused { recorder?.pause() }
@@ -321,11 +309,12 @@ struct SpeechPrototypeView: View {
                             UIApplication.shared.isIdleTimerDisabled = !manualPaused
                         } else if model.busy { recorder?.pause(); model.pause() } else { model.start() }
                     }.accessibilityIdentifier("start-stop")
-                    OraloAction(title: "Next", symbol: "forward.end", compact: dynamicTypeSize.isAccessibilitySize, horizontal: horizontalControls) { move(1) }
+                    OraloAction(title: "Next", symbol: "forward.end", compact: true) { move(1) }
                         .disabled(model.currentIndex + 1 == model.follower.cues.count).accessibilityIdentifier("next-cue")
-                    OraloAction(title: "Pick up", symbol: "arrow.uturn.backward", compact: dynamicTypeSize.isAccessibilitySize, horizontal: horizontalControls) { openRecovery() }
+                    OraloAction(title: "Pick up", symbol: "arrow.uturn.backward", compact: dynamicTypeSize.isAccessibilitySize, horizontal: true) { openRecovery() }
                         .accessibilityIdentifier("recovery")
-                    OraloAction(title: t("设置", "Settings"), symbol: "slider.horizontal.3", compact: dynamicTypeSize.isAccessibilitySize, horizontal: horizontalControls) { sheet = .options }
+                        .fixedSize()
+                    OraloAction(title: t("设置", "Settings"), symbol: "slider.horizontal.3", compact: true) { sheet = .options }
                         .accessibilityLabel(t("演讲选项", "Presentation options"))
                         .accessibilityIdentifier("presentation-options")
                 }
@@ -394,10 +383,10 @@ struct SpeechPrototypeView: View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
                 Button(model.busy ? (model.isPreparing ? "Cancel" : "Pause") : "Start / Resume",
-                       systemImage: model.busy ? "pause.fill" : "mic.fill") {
+                       systemImage: model.isPreparing ? "xmark" : model.busy ? "pause.fill" : "mic.fill") {
                     if model.busy { model.pause() } else { model.start() }
                 }
-                .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+                .labelStyle(.iconOnly).buttonBorderShape(.circle).buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("start-stop")
                 Button("Pick up here", systemImage: "arrow.uturn.backward") {
                     openRecovery()

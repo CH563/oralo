@@ -40,7 +40,7 @@ struct ArchiveDeletion {
 /// contains no manuscript text. It stays until both archives and preferences finish.
 public actor LocalDataRemoval {
     public enum Operation: Codable, Equatable, Sendable {
-        case script(UUID), rehearsals, all
+        case script(UUID), scripts(Set<UUID>), rehearsals, all
     }
     public let scripts: ScriptLibraryRepository
     public let rehearsals: RehearsalRepository
@@ -73,6 +73,9 @@ public actor LocalDataRemoval {
             case .script(let id):
                 try await scripts.remove(id: id)
                 try await rehearsals.delete(scriptID: id)
+            case .scripts(let ids):
+                try await scripts.remove(ids: ids)
+                try await rehearsals.delete(scriptIDs: ids)
             case .rehearsals: try await rehearsals.clearRehearsals()
             case .all:
                 try await scripts.removeAll()

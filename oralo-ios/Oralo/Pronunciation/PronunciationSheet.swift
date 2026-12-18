@@ -5,6 +5,7 @@ struct PronunciationRequest: Identifiable {
     let id = UUID()
     let span: TextSpan
     let term: String
+    let language: ScriptLanguage?
     let context: String
     var existing: Pronunciation?
 }
@@ -13,12 +14,7 @@ struct PronunciationSheet: View {
     let request: PronunciationRequest
     let save: (Pronunciation) async -> String?
     let remove: (UUID) async -> String?
-    @State private var reading: String
-    @State private var kind: Pronunciation.Kind
-    @State private var showInPresentation: Bool
-    @State private var reference: PronunciationReference?
-    @State private var selectedReference: String?
-    @State private var loading = true
+    @State private var draft: PronunciationDraft
     @State private var saving = false
     @State private var error: String?
     @State private var player = PronunciationPlayer()
@@ -28,150 +24,169 @@ struct PronunciationSheet: View {
 
     init(request: PronunciationRequest, save: @escaping (Pronunciation) async -> String?, remove: @escaping (UUID) async -> String?) {
         self.request = request; self.save = save; self.remove = remove
-        _reading = State(initialValue: request.existing?.reading ?? "")
-        _kind = State(initialValue: request.existing?.kind ?? PronunciationCopy.kind(for: request.term))
-        _showInPresentation = State(initialValue: request.existing?.showInPresentation ?? true)
-        _selectedReference = State(initialValue: request.existing?.referenceReading)
+        _draft = State(initialValue: PronunciationDraft(term: request.term, language: request.language, existing: request.existing))
     }
 
-    private func t(_ zh: String, _ en: String) -> String { PronunciationCopy.text(zh, en) }
-    private var trimmed: String { reading.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var custom: Bool { !trimmed.isEmpty && trimmed != selectedReference }
-    private var valid: Bool { !trimmed.isEmpty && trimmed.count <= 80 && !trimmed.contains(where: { $0.isNewline }) }
+    private func t(_ zh: String, _ en: String.LocalizationValue) -> String { PronunciationCopy.text(zh, en) }
 
     var body: some View {
+        let value = draft.value(id: request.existing?.id ?? request.id, span: request.span, context: request.context)
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(request.term).font(.largeTitle.bold()).textSelection(.enabled)
-                        Text(request.context).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Menu {
-                                Button(t("中文拼音", "Chinese pinyin")) { changeKind(.pinyin) }
-                                Button(t("美式音标", "US English IPA")) { changeKind(.ipa) }
-                            } label: { Label(kind == .pinyin ? t("拼音", "Pinyin") : t("美式音标", "US English IPA"), systemImage: "chevron.down") }
-                            Spacer()
-                            Text(loading ? t("查找中…", "Looking up…") : custom ? t("自定义", "Custom") : t("参考读音", "Reference"))
-                        }.font(.caption).foregroundStyle(.secondary)
-                        TextField(kind == .pinyin ? t("输入拼音", "Enter pinyin") : t("输入音标", "Enter IPA"), text: $reading, axis: .vertical)
-                            .font(.title2.weight(.medium)).foregroundStyle(OraloStyle.readingAccent)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .lineLimit(1...4).padding(18)
-                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 18))
-                            .accessibilityIdentifier("pronunciation-input")
-                        if !loading, reference?.candidates.isEmpty != false {
-                            Text(t("未找到参考读音，可以手动输入。", "No reference found. Enter your own reading."))
-                                .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("pronunciation-no-match")
-                        } else if let reference, reference.candidates.count > 1 {
-                            Menu(t("选择其他读法", "Other pronunciations")) {
-                                ForEach(reference.candidates, id: \.self) { candidate in
-                                    Button(candidate) { selectedReference = candidate; reading = candidate }
-                                }
-                            }.font(.subheadline).accessibilityIdentifier("pronunciation-candidates")
-                        }
-                        if !trimmed.isEmpty && !valid {
-                            Text(t("请输入 1–80 个字符，且不换行。", "Use 1–80 characters on one line."))
-                                .font(.footnote).foregroundStyle(.orange)
-                        }
-                    }
-                    if kind == .ipa { listening }
-                    else {
-                        Text(t("请确认这一处读法；多音字和姓名可以自行修改。", "Check this occurrence. You can correct names and words with multiple readings."))
-                            .font(.footnote).foregroundStyle(.secondary)
+                VStack(spacing: 14) {
+                    preview(value)
+                    if let message = error ?? player.error {
+                        Text(message).font(.callout).foregroundStyle(.red)
+                            .accessibilityIdentifier("pronunciation-error")
                     }
                     Divider()
-                    Toggle(t("演讲时显示", "Show while speaking"), isOn: $showInPresentation)
-                        .accessibilityIdentifier("pronunciation-show")
-                    Text(t("仅用于此处的「\(request.term)」", "Only this occurrence of “\(request.term)”"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if let existing = request.existing {
-                        Button(t("删除这处读音", "Remove this reading"), role: .destructive) {
-                            player.stop(); saving = true
-                            Task {
-                                error = await remove(existing.id); saving = false
-                                if error == nil { dismiss() }
+                    HStack(spacing: 16) {
+                        Toggle(t("演讲时显示", "Show while speaking"), isOn: $draft.showInPresentation)
+                            .accessibilityIdentifier("pronunciation-show")
+                        if let existing = request.existing {
+                            Button(role: .destructive) {
+                                commit { await remove(existing.id) }
+                            } label: {
+                                Label(t("删除这处读音", "Remove this reading"), systemImage: "trash")
+                                    .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                             }
-                        }.accessibilityIdentifier("pronunciation-remove")
+                            .accessibilityIdentifier("pronunciation-remove")
+                        }
                     }
-                    if let error {
-                        Text(error).font(.callout).foregroundStyle(.orange).accessibilityIdentifier("pronunciation-error")
-                    }
-                }.padding(24).disabled(saving)
+                    .frame(minHeight: 44)
+                }
+                .padding(.horizontal, 24).padding(.vertical, 12)
+                .disabled(saving)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .background(OraloStyle.canvas)
-            .navigationTitle(t("读音", "Pronunciation")).navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(t("取消", "Cancel"), systemImage: "xmark") { player.stop(); dismiss() }
                         .accessibilityIdentifier("pronunciation-cancel").disabled(saving)
                 }
+                ToolbarItem(placement: .principal) { languageMenu.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? t("保存中…", "Saving…") : t("保存", "Save")) { commit() }
-                        .disabled(!valid || saving || loading).accessibilityIdentifier("pronunciation-save")
+                    Button(saving ? t("保存中…", "Saving…") : t("保存", "Save")) {
+                        if let value { commit { await save(value) } }
+                    }
+                    .disabled(value == nil || saving)
+                    .accessibilityIdentifier("pronunciation-save")
                 }
             }
         }
         .tint(OraloStyle.readingAccent)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(kind == .ipa ? 610 : 500), .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(300), .large])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(saving)
-        .task(id: kind) {
-            loading = true
-            let result = await PronunciationLookup.shared.reference(for: request.term, kind: kind)
+        .task(id: draft.kind) {
+            let result = await PronunciationLookup.shared.reference(for: request.term, kind: draft.kind)
             guard !Task.isCancelled else { return }
-            reference = result
-            if selectedReference == nil { selectedReference = result.candidates.first }
-            if reading.isEmpty { reading = selectedReference ?? "" }
-            loading = false
+            draft.apply(result)
         }
-        .onChange(of: reading) { _, _ in player.stop() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { player.stop() } }
         .onDisappear { player.stop() }
     }
 
-    private var listening: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+    private var languageMenu: some View {
+        Menu {
+            ForEach(Pronunciation.Kind.allCases, id: \.self) { option in
                 Button {
-                    if player.playing { player.stop() } else { player.play(request.term) }
+                    guard option != draft.kind else { return }
+                    player.stop()
+                    error = nil
+                    draft.changeKind(option)
                 } label: {
-                    Label(player.playing ? t("停止试听", "Stop listening") : t("试听单词", "Listen to word"),
-                          systemImage: player.playing ? "stop.fill" : "speaker.wave.2.fill")
-                        .font(.headline).frame(minHeight: 44)
-                }.disabled(custom || !player.available || loading).accessibilityIdentifier("pronunciation-listen")
-                    .accessibilityValue(AppCopy.text(player.playing ? "Playing" : "Stopped"))
-                Spacer()
-                Text(t("美式英语", "US English")).font(.caption).foregroundStyle(.secondary)
-            }
-            if custom {
-                Text(t("音标已修改，原示范音暂停使用。", "IPA changed. The original sample is paused."))
-                    .font(.footnote).foregroundStyle(.orange)
-                if let selectedReference {
-                    Button(t("恢复参考读音", "Restore reference")) { reading = selectedReference }
-                        .font(.footnote).accessibilityIdentifier("pronunciation-restore")
+                    if option == draft.kind { Label(PronunciationCopy.label(option), systemImage: "checkmark") }
+                    else { Text(PronunciationCopy.label(option)) }
                 }
-            } else {
-                Text(player.error ?? (!player.available ? t("美式语音暂不可用，仍可保存音标。", "US voice unavailable. You can still save IPA.") : t("系统单词示范音，仅在备稿时播放。", "System word example. Plays only while preparing.")))
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(PronunciationCopy.label(draft.kind)).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("pronunciation-kind")
+    }
+
+    private func preview(_ value: Pronunciation?) -> some View {
+        let choices = draft.choices
+        return VStack(spacing: 6) {
+            HStack(spacing: 18) {
+                if let value {
+                    VStack(spacing: 2) {
+                        Text(verbatim: value.reading).font(.callout.weight(.medium)).foregroundStyle(OraloStyle.readingAccent)
+                        Text(verbatim: value.term).font(.largeTitle.bold())
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: value.term))
+                    .accessibilityValue(Text(verbatim: value.reading))
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityIdentifier("pronunciation-preview")
+                } else {
+                    VStack(spacing: 4) {
+                        if draft.reference == nil {
+                            ProgressView().accessibilityLabel(t("查找中…", "Looking up…"))
+                        } else {
+                            Text(t("未找到读音", "No reading found")).font(.callout).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("pronunciation-no-match")
+                        }
+                        Text(verbatim: request.term).font(.largeTitle.bold())
+                    }
+                }
+                listenButton
+            }
+            if choices.count > 1 {
+                Menu {
+                    ForEach(choices, id: \.self) { option in
+                        Button {
+                            player.stop()
+                            draft.choose(option)
+                        } label: {
+                            if option == value?.reading { Label(option, systemImage: "checkmark") }
+                            else { Text(verbatim: option) }
+                        }
+                    }
+                } label: {
+                    Text(t("选择其他读法", "Other pronunciations")).font(.subheadline).frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("pronunciation-candidates")
+            } else if draft.reference != nil && value == nil {
+                Text(t("请切换语言或缩短选词范围。", "Try a different language or a shorter selection."))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, minHeight: 124)
     }
 
-    private func changeKind(_ value: Pronunciation.Kind) {
-        guard value != kind else { return }
-        player.stop(); reading = ""; reference = nil; selectedReference = nil; kind = value
+    private var listenButton: some View {
+        Button {
+            if player.playing { player.stop() }
+            else { player.play(request.term, language: draft.kind.language.rawValue) }
+        } label: {
+            Image(systemName: player.playing ? "stop.fill" : "speaker.wave.2.fill")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(OraloStyle.readingAccent)
+                .frame(width: 46, height: 46)
+                .background(OraloStyle.readingAccent.opacity(0.13), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain).fixedSize()
+        .accessibilityLabel(player.playing ? t("停止试听", "Stop listening") : t("试听原词", "Listen to word"))
+        .accessibilityValue(AppCopy.text(player.playing ? "Playing" : "Stopped"))
+        .accessibilityIdentifier("pronunciation-listen")
     }
-    private func commit() {
+
+    private func commit(_ action: @escaping () async -> String?) {
         player.stop(); saving = true; error = nil
-        let value = Pronunciation(id: request.existing?.id ?? UUID(), span: request.span, term: request.term,
-                                  reading: trimmed, kind: kind, referenceReading: selectedReference,
-                                  source: custom ? "manual" : reference?.source ?? "manual",
-                                  showInPresentation: showInPresentation, context: request.context)
         Task {
-            error = await save(value); saving = false
+            error = await action(); saving = false
             if error == nil { dismiss() }
         }
     }
